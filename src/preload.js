@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('api', {
   getVideoInfo: (url) => ipcRenderer.invoke('get-video-info', { url }),
   getPlaylistInfo: (url) => ipcRenderer.invoke('get-playlist-info', { url }),
   startDownload: (payload) => ipcRenderer.invoke('start-download', payload),
+  pauseDownload: (id) => ipcRenderer.invoke('pause-download', { id }),
   onDownloadProgress: (callback) => {
     ipcRenderer.on('download-progress', (_event, data) => callback(data));
   },

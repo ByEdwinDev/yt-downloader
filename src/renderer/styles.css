@@ -121,6 +121,37 @@ html, body {
   cursor: not-allowed;
 }
 
+#queue-batch-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid #333;
+}
+
+#queue-batch-actions button {
+  background: #2a2a2a;
+  color: #eee;
+  border: 1px solid #444;
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+#queue-batch-actions button:hover {
+  background: #3a3a3a;
+}
+
+#queue-batch-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+#btn-pause-all {
+  border-color: #e6a23c !important;
+}
+
 #queue-list {
   flex: 1;
   overflow-y: auto;
@@ -156,6 +187,10 @@ html, body {
 
 .queue-item.status-error {
   border-color: #c62828;
+}
+
+.queue-item.status-paused {
+  border-color: #e6a23c;
 }
 
 .queue-item-thumb {
@@ -248,6 +283,10 @@ html, body {
 
 .status-error .queue-item-progress-fill {
   background: #c62828;
+}
+
+.status-paused .queue-item-progress-fill {
+  background: #e6a23c;
 }
 
 .queue-item-status-text {

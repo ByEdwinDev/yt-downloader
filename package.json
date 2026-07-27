@@ -33,16 +33,27 @@
       "package.json"
     ],
     "linux": {
-      "target": ["AppImage"],
+      "target": [
+        "AppImage"
+      ],
       "category": "AudioVideo",
       "extraResources": [
-        { "from": "resources/bin/linux", "to": "bin/linux" }
+        {
+          "from": "resources/bin/linux",
+          "to": "bin/linux"
+        }
       ]
     },
     "win": {
-      "target": ["nsis", "portable"],
+      "target": [
+        "nsis",
+        "portable"
+      ],
       "extraResources": [
-        { "from": "resources/bin/win", "to": "bin/win" }
+        {
+          "from": "resources/bin/win",
+          "to": "bin/win"
+        }
       ]
     }
   }

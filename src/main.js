@@ -203,6 +203,8 @@ ipcMain.handle('get-playlist-info', async (event, { url }) => {
   });
 });
 
+const runningDownloads = new Map();
+
 ipcMain.handle('start-download', async (event, { id, url, mode }) => {
   const config = loadConfig();
   const ytSession = session.fromPartition(YOUTUBE_PARTITION);
@@ -220,6 +222,8 @@ ipcMain.handle('start-download', async (event, { id, url, mode }) => {
     const proc = spawn(ytDlpPath, args);
     let lastLine = '';
     let stderrBuffer = '';
+    let paused = false;
+    runningDownloads.set(id, proc);
 
     proc.stdout.on('data', (data) => {
       const text = data.toString();
@@ -235,7 +239,10 @@ ipcMain.handle('start-download', async (event, { id, url, mode }) => {
     });
 
     proc.on('close', (code) => {
-      if (code === 0) {
+      runningDownloads.delete(id);
+      if (paused) {
+        resolve({ success: false, paused: true });
+      } else if (code === 0) {
         resolve({ success: true, code });
       } else {
         resolve({ success: false, code, error: friendlyDownloadError(stderrBuffer) });
@@ -243,7 +250,20 @@ ipcMain.handle('start-download', async (event, { id, url, mode }) => {
     });
 
     proc.on('error', (err) => {
+      runningDownloads.delete(id);
       resolve({ success: false, error: err.message });
     });
+
+    proc._markPaused = () => {
+      paused = true;
+    };
   });
+});
+
+ipcMain.handle('pause-download', (event, { id }) => {
+  const proc = runningDownloads.get(id);
+  if (!proc) return { success: false };
+  proc._markPaused();
+  proc.kill();
+  return { success: true };
 });

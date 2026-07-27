@@ -12,12 +12,14 @@ const btnOpenDir = document.getElementById('btn-open-dir');
 const queueList = document.getElementById('queue-list');
 const queueCount = document.getElementById('queue-count');
 const btnDownloadAll = document.getElementById('btn-download-all');
+const btnPauseAll = document.getElementById('btn-pause-all');
 const btnClearList = document.getElementById('btn-clear-list');
 
 let currentBrowsedUrl = null;
 let currentBrowsedTitle = null;
 let queue = [];
 let nextId = 1;
+let batchPaused = false;
 
 function getVideoId(url) {
   try {
@@ -90,8 +92,13 @@ function findItem(id) {
 function renderQueue() {
   queueCount.textContent = `${queue.length} video${queue.length === 1 ? '' : 's'}`;
   const anyDownloading = queue.some((i) => i.status === 'downloading');
+  const anyPaused = queue.some((i) => i.status === 'paused');
+  const anyPending = queue.some((i) => i.status === 'pending' || i.status === 'error' || i.status === 'paused');
   btnClearList.disabled = queue.length === 0;
-  btnDownloadAll.disabled = anyDownloading || !queue.some((i) => i.status === 'pending' || i.status === 'error');
+  btnDownloadAll.disabled = anyDownloading || !anyPending;
+
+  btnPauseAll.textContent = anyDownloading ? 'Pausar' : 'Continuar descargando';
+  btnPauseAll.disabled = !anyDownloading && !anyPaused;
 
   queueList.innerHTML = '';
 
@@ -111,6 +118,7 @@ function renderQueue() {
 function statusLabel(item) {
   if (item.status === 'pending') return 'Pendiente';
   if (item.status === 'downloading') return item.line || 'Descargando...';
+  if (item.status === 'paused') return 'Pausado';
   if (item.status === 'done') return 'Completado';
   if (item.status === 'error') return `Error: ${item.error || ''}`;
   return '';
@@ -146,8 +154,9 @@ function renderQueueItem(item) {
     item.mode = modeSelect.value;
   });
 
+  const downloadBtnLabel = { done: 'Volver a descargar', paused: 'Continuar', downloading: 'Descargando...' }[item.status] || 'Descargar';
   const downloadBtn = document.createElement('button');
-  downloadBtn.textContent = item.status === 'done' ? 'Volver a descargar' : 'Descargar';
+  downloadBtn.textContent = downloadBtnLabel;
   downloadBtn.disabled = item.status === 'downloading';
   downloadBtn.addEventListener('click', () => downloadItem(item.id));
 
@@ -275,6 +284,8 @@ async function downloadItem(id) {
   if (result.success) {
     current.status = 'done';
     current.percent = 100;
+  } else if (result.paused) {
+    current.status = 'paused';
   } else {
     current.status = 'error';
     current.error = result.error || `código ${result.code}`;
@@ -282,9 +293,19 @@ async function downloadItem(id) {
   renderQueue();
 }
 
+function pauseAll() {
+  batchPaused = true;
+  const current = queue.find((i) => i.status === 'downloading');
+  if (current) window.api.pauseDownload(current.id);
+}
+
 async function downloadAll() {
-  const pending = queue.filter((i) => i.status === 'pending' || i.status === 'error').map((i) => i.id);
+  batchPaused = false;
+  const pending = queue
+    .filter((i) => i.status === 'pending' || i.status === 'error' || i.status === 'paused')
+    .map((i) => i.id);
   for (const id of pending) {
+    if (batchPaused) break;
     await downloadItem(id);
   }
 }
@@ -333,6 +354,13 @@ btnChooseDir.addEventListener('click', async () => {
 btnOpenDir.addEventListener('click', () => window.api.openDownloadDir());
 
 btnDownloadAll.addEventListener('click', downloadAll);
+btnPauseAll.addEventListener('click', () => {
+  if (queue.some((i) => i.status === 'downloading')) {
+    pauseAll();
+  } else {
+    downloadAll();
+  }
+});
 btnClearList.addEventListener('click', clearQueue);
 
 renderQueue();
