@@ -4,6 +4,7 @@
   "description": "App de escritorio para navegar YouTube y descargar audio/video localmente con yt-dlp",
   "main": "src/main.js",
   "private": true,
+  "packageManager": "pnpm@11.15.1",
   "author": {
     "name": "Edwin",
     "email": "chingons200@gmail.com"
