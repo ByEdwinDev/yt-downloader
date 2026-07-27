@@ -37,6 +37,34 @@ html, body {
   cursor: not-allowed;
 }
 
+#login-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: #5c4413;
+  color: #fff;
+  font-size: 13px;
+}
+
+#login-banner.hidden {
+  display: none;
+}
+
+#login-banner button {
+  background: #2a2a2a;
+  color: #eee;
+  border: 1px solid #444;
+  border-radius: 6px;
+  padding: 5px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#login-banner button:hover {
+  background: #3a3a3a;
+}
+
 #url-input {
   background: #2a2a2a;
   color: #eee;

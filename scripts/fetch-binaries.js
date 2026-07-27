@@ -108,10 +108,37 @@ async function fetchFfmpeg() {
   console.log(`  -> ${outDir}`);
 }
 
+async function fetchDeno() {
+  console.log('Buscando última versión de Deno (runtime de JS que necesita yt-dlp)...');
+  const release = await fetchJson('https://api.github.com/repos/denoland/deno/releases/latest');
+  const assetName = platform === 'win' ? 'deno-x86_64-pc-windows-msvc.zip' : 'deno-x86_64-unknown-linux-gnu.zip';
+  const asset = release.assets.find((a) => a.name === assetName);
+  if (!asset) throw new Error(`No se encontró el asset "${assetName}" en el release de Deno`);
+
+  const archivePath = path.join(outDir, assetName);
+  console.log(`Descargando ${assetName} (${release.tag_name})...`);
+  await download(asset.browser_download_url, archivePath);
+
+  console.log('Extrayendo deno...');
+  if (platform === 'linux') {
+    execSync(`unzip -o "${archivePath}" -d "${outDir}"`, { stdio: 'inherit' });
+    fs.chmodSync(path.join(outDir, 'deno'), 0o755);
+  } else {
+    execSync(
+      `powershell -NoProfile -Command "Expand-Archive -Path '${archivePath}' -DestinationPath '${outDir}' -Force"`,
+      { stdio: 'inherit' }
+    );
+  }
+
+  fs.unlinkSync(archivePath);
+  console.log(`  -> ${outDir}`);
+}
+
 (async () => {
   try {
     await fetchYtDlp();
     await fetchFfmpeg();
+    await fetchDeno();
     console.log(`\nBinarios para "${platform}" listos en resources/bin/${platform}/`);
   } catch (err) {
     console.error('Error descargando binarios:', err.message);

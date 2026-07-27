@@ -14,6 +14,9 @@ const queueCount = document.getElementById('queue-count');
 const btnDownloadAll = document.getElementById('btn-download-all');
 const btnPauseAll = document.getElementById('btn-pause-all');
 const btnClearList = document.getElementById('btn-clear-list');
+const loginBanner = document.getElementById('login-banner');
+const btnLoginGo = document.getElementById('btn-login-go');
+const btnLoginDismiss = document.getElementById('btn-login-dismiss');
 
 let currentBrowsedUrl = null;
 let currentBrowsedTitle = null;
@@ -289,9 +292,25 @@ async function downloadItem(id) {
   } else {
     current.status = 'error';
     current.error = result.error || `código ${result.code}`;
+    if (result.needsLogin) showLoginBanner();
   }
   renderQueue();
 }
+
+function showLoginBanner() {
+  loginBanner.classList.remove('hidden');
+}
+
+function hideLoginBanner() {
+  loginBanner.classList.add('hidden');
+}
+
+btnLoginGo.addEventListener('click', () => {
+  webview.loadURL('https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fwww.youtube.com%2F');
+  hideLoginBanner();
+});
+
+btnLoginDismiss.addEventListener('click', hideLoginBanner);
 
 function pauseAll() {
   batchPaused = true;

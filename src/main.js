@@ -96,12 +96,22 @@ function ffmpegLocationArgs() {
   return fs.existsSync(ffmpegDir) ? ['--ffmpeg-location', ffmpegDir] : [];
 }
 
+// yt-dlp necesita un runtime de JS para resolver los desafíos de firma de YouTube.
+// Node requiere v22+ (Electron trae una versión más vieja adentro), así que
+// bundleamos Deno aparte, que es la opción que recomienda yt-dlp por defecto.
+function jsRuntimeArgs() {
+  const denoPath = path.join(bundledBinDir(), 'deno' + EXE_SUFFIX);
+  return fs.existsSync(denoPath) ? ['--js-runtimes', `deno:${denoPath}`] : [];
+}
+
+const LOGIN_REQUIRED_PATTERN = /sign in to confirm|not a bot/i;
+
 function friendlyDownloadError(rawStderr) {
   const lines = rawStderr.split('\n').map((l) => l.trim()).filter(Boolean);
   const errorLine = [...lines].reverse().find((l) => l.startsWith('ERROR:')) || lines[lines.length - 1] || '';
   const message = errorLine.replace(/^ERROR:\s*/, '');
 
-  if (/sign in to confirm|not a bot/i.test(message)) {
+  if (LOGIN_REQUIRED_PATTERN.test(message)) {
     return 'YouTube pidió confirmar que no sos un bot. Volvé a iniciar sesión en el navegador embebido.';
   }
   if (/private video/i.test(message)) return 'Este video es privado.';
@@ -123,7 +133,7 @@ ipcMain.handle('get-video-info', async (event, { url }) => {
   const cookiesPath = await exportYoutubeCookies(ytSession);
   const ytDlpPath = resolveBinary('yt-dlp');
 
-  const args = ['-j', '--no-playlist', '--cookies', cookiesPath, url];
+  const args = ['-j', '--no-playlist', '--cookies', cookiesPath, ...jsRuntimeArgs(), url];
 
   return new Promise((resolve) => {
     const proc = spawn(ytDlpPath, args);
@@ -163,7 +173,7 @@ ipcMain.handle('get-playlist-info', async (event, { url }) => {
   const ytDlpPath = resolveBinary('yt-dlp');
 
   const isMix = /[?&]list=RD/i.test(url);
-  const args = ['--flat-playlist', '-j', '--cookies', cookiesPath];
+  const args = ['--flat-playlist', '-j', '--cookies', cookiesPath, ...jsRuntimeArgs()];
   if (isMix) args.push('--playlist-items', `1-${MIX_ITEM_CAP}`);
   args.push(url);
 
@@ -215,8 +225,8 @@ ipcMain.handle('start-download', async (event, { id, url, mode }) => {
 
   const args =
     mode === 'audio'
-      ? ['-x', '--audio-format', 'mp3', '--no-playlist', '--cookies', cookiesPath, ...ffmpegLocationArgs(), '--newline', '-o', outputTemplate, url]
-      : ['-f', 'bestvideo+bestaudio/best', '--merge-output-format', 'mp4', '--no-playlist', '--cookies', cookiesPath, ...ffmpegLocationArgs(), '--newline', '-o', outputTemplate, url];
+      ? ['-x', '--audio-format', 'mp3', '--no-playlist', '--cookies', cookiesPath, ...ffmpegLocationArgs(), ...jsRuntimeArgs(), '--newline', '-o', outputTemplate, url]
+      : ['-f', 'bestvideo+bestaudio/best', '--merge-output-format', 'mp4', '--no-playlist', '--cookies', cookiesPath, ...ffmpegLocationArgs(), ...jsRuntimeArgs(), '--newline', '-o', outputTemplate, url];
 
   return new Promise((resolve) => {
     const proc = spawn(ytDlpPath, args);
@@ -245,7 +255,12 @@ ipcMain.handle('start-download', async (event, { id, url, mode }) => {
       } else if (code === 0) {
         resolve({ success: true, code });
       } else {
-        resolve({ success: false, code, error: friendlyDownloadError(stderrBuffer) });
+        resolve({
+          success: false,
+          code,
+          error: friendlyDownloadError(stderrBuffer),
+          needsLogin: LOGIN_REQUIRED_PATTERN.test(stderrBuffer),
+        });
       }
     });
 
