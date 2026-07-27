@@ -1,0 +1,13 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  getConfig: () => ipcRenderer.invoke('get-config'),
+  chooseDownloadDir: () => ipcRenderer.invoke('choose-download-dir'),
+  openDownloadDir: () => ipcRenderer.invoke('open-download-dir'),
+  getVideoInfo: (url) => ipcRenderer.invoke('get-video-info', { url }),
+  getPlaylistInfo: (url) => ipcRenderer.invoke('get-playlist-info', { url }),
+  startDownload: (payload) => ipcRenderer.invoke('start-download', payload),
+  onDownloadProgress: (callback) => {
+    ipcRenderer.on('download-progress', (_event, data) => callback(data));
+  },
+});

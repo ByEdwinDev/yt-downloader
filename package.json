@@ -1,0 +1,48 @@
+{
+  "name": "yt-audio-desktop",
+  "version": "0.1.0",
+  "description": "App de escritorio para navegar YouTube y descargar audio/video localmente con yt-dlp",
+  "main": "src/main.js",
+  "private": true,
+  "author": {
+    "name": "Edwin",
+    "email": "chingons200@gmail.com"
+  },
+  "scripts": {
+    "start": "electron .",
+    "fetch-bin:linux": "node scripts/fetch-binaries.js linux",
+    "fetch-bin:win": "node scripts/fetch-binaries.js win",
+    "predist:linux": "pnpm run fetch-bin:linux",
+    "predist:win": "pnpm run fetch-bin:win",
+    "dist:linux": "electron-builder --linux",
+    "dist:win": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.local.ytaudiodesktop",
+    "productName": "YT Audio Desktop",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "linux": {
+      "target": ["AppImage"],
+      "category": "AudioVideo",
+      "extraResources": [
+        { "from": "resources/bin/linux", "to": "bin/linux" }
+      ]
+    },
+    "win": {
+      "target": ["nsis", "portable"],
+      "extraResources": [
+        { "from": "resources/bin/win", "to": "bin/win" }
+      ]
+    }
+  }
+}

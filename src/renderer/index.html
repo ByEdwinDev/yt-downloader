@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <title>YT Audio Desktop</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="toolbar">
+      <button id="btn-back" title="Atrás">&#8592;</button>
+      <button id="btn-forward" title="Adelante">&#8594;</button>
+      <button id="btn-reload" title="Recargar">&#8635;</button>
+      <button id="btn-add-current">+ Agregar video actual</button>
+      <button id="btn-add-playlist">+ Agregar lista</button>
+      <input id="url-input" type="text" placeholder="Pegar link de YouTube..." />
+      <button id="btn-add-url">Agregar</button>
+      <div id="spacer"></div>
+      <label id="global-mode-label">
+        Formato por defecto:
+        <select id="global-mode">
+          <option value="audio">Audio (MP3)</option>
+          <option value="video">Video (MP4)</option>
+        </select>
+      </label>
+      <button id="btn-choose-dir" title="Elegir carpeta de descargas">Carpeta</button>
+      <button id="btn-open-dir" title="Abrir carpeta de descargas">Abrir carpeta</button>
+    </div>
+
+    <div id="main">
+      <webview
+        id="yt-view"
+        src="https://www.youtube.com"
+        partition="persist:youtube-session"
+      ></webview>
+
+      <div id="queue-panel">
+        <div id="queue-toolbar">
+          <span id="queue-count">0 videos</span>
+          <div id="spacer"></div>
+          <button id="btn-download-all">Descargar todo</button>
+          <button id="btn-clear-list">Limpiar lista</button>
+        </div>
+        <div id="queue-list"></div>
+      </div>
+    </div>
+
+    <script src="renderer.js"></script>
+  </body>
+</html>
