@@ -2,6 +2,7 @@ const webview = document.getElementById('yt-view');
 const btnBack = document.getElementById('btn-back');
 const btnForward = document.getElementById('btn-forward');
 const btnReload = document.getElementById('btn-reload');
+const btnHome = document.getElementById('btn-home');
 const btnAddCurrent = document.getElementById('btn-add-current');
 const btnAddPlaylist = document.getElementById('btn-add-playlist');
 const urlInput = document.getElementById('url-input');
@@ -14,7 +15,7 @@ const queueCount = document.getElementById('queue-count');
 const btnDownloadAll = document.getElementById('btn-download-all');
 const btnPauseAll = document.getElementById('btn-pause-all');
 const btnClearList = document.getElementById('btn-clear-list');
-const loginBanner = document.getElementById('login-banner');
+const loginModalOverlay = document.getElementById('login-modal-overlay');
 const btnLoginGo = document.getElementById('btn-login-go');
 const btnLoginDismiss = document.getElementById('btn-login-dismiss');
 
@@ -71,6 +72,7 @@ function updateNavButtons() {
 btnBack.addEventListener('click', () => webview.goBack());
 btnForward.addEventListener('click', () => webview.goForward());
 btnReload.addEventListener('click', () => webview.reload());
+btnHome.addEventListener('click', () => webview.loadURL('https://www.youtube.com'));
 
 webview.addEventListener('did-navigate', (e) => {
   updateFromUrl(e.url);
@@ -292,25 +294,25 @@ async function downloadItem(id) {
   } else {
     current.status = 'error';
     current.error = result.error || `código ${result.code}`;
-    if (result.needsLogin) showLoginBanner();
+    if (result.needsLogin) showLoginModal();
   }
   renderQueue();
 }
 
-function showLoginBanner() {
-  loginBanner.classList.remove('hidden');
+function showLoginModal() {
+  loginModalOverlay.classList.remove('hidden');
 }
 
-function hideLoginBanner() {
-  loginBanner.classList.add('hidden');
+function hideLoginModal() {
+  loginModalOverlay.classList.add('hidden');
 }
 
 btnLoginGo.addEventListener('click', () => {
   webview.loadURL('https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fwww.youtube.com%2F');
-  hideLoginBanner();
+  hideLoginModal();
 });
 
-btnLoginDismiss.addEventListener('click', hideLoginBanner);
+btnLoginDismiss.addEventListener('click', hideLoginModal);
 
 function pauseAll() {
   batchPaused = true;

@@ -54,6 +54,16 @@ function createWindow() {
   mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
     if (level >= 2) console.log(`[renderer] ${message} (${sourceId}:${line})`);
   });
+
+  // Los anuncios de YouTube a veces intentan abrir una pestaña/ventana nueva.
+  // En vez de crear una ventana Electron suelta dentro de la app, la mandamos
+  // al navegador del sistema y el webview se queda siempre en YouTube.
+  mainWindow.webContents.on('did-attach-webview', (event, webContentsForWebview) => {
+    webContentsForWebview.setWindowOpenHandler(({ url }) => {
+      shell.openExternal(url);
+      return { action: 'deny' };
+    });
+  });
 }
 
 app.whenReady().then(() => {
@@ -104,7 +114,7 @@ function jsRuntimeArgs() {
   return fs.existsSync(denoPath) ? ['--js-runtimes', `deno:${denoPath}`] : [];
 }
 
-const LOGIN_REQUIRED_PATTERN = /sign in to confirm|not a bot/i;
+const LOGIN_REQUIRED_PATTERN = /sign in to confirm|not a bot|http error 403|403: forbidden/i;
 
 function friendlyDownloadError(rawStderr) {
   const lines = rawStderr.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -112,7 +122,7 @@ function friendlyDownloadError(rawStderr) {
   const message = errorLine.replace(/^ERROR:\s*/, '');
 
   if (LOGIN_REQUIRED_PATTERN.test(message)) {
-    return 'YouTube pidió confirmar que no sos un bot. Volvé a iniciar sesión en el navegador embebido.';
+    return 'YouTube bloqueó la descarga sin una sesión iniciada (error 403 o "no sos un bot"). Volvé a iniciar sesión en el navegador embebido.';
   }
   if (/private video/i.test(message)) return 'Este video es privado.';
   if (/video unavailable|no longer available/i.test(message)) {

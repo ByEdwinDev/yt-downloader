@@ -10,6 +10,7 @@
       <button id="btn-back" title="Atrás">&#8592;</button>
       <button id="btn-forward" title="Adelante">&#8594;</button>
       <button id="btn-reload" title="Recargar">&#8635;</button>
+      <button id="btn-home" title="Volver a YouTube">Volver a YouTube</button>
       <button id="btn-add-current">+ Agregar video actual</button>
       <button id="btn-add-playlist">+ Agregar lista</button>
       <input id="url-input" type="text" placeholder="Pegar link de YouTube..." />
@@ -26,10 +27,19 @@
       <button id="btn-open-dir" title="Abrir carpeta de descargas">Abrir carpeta</button>
     </div>
 
-    <div id="login-banner" class="hidden">
-      <span>YouTube pidió confirmar que no sos un bot. Iniciá sesión con tu cuenta para seguir descargando.</span>
-      <button id="btn-login-go">Ir a iniciar sesión</button>
-      <button id="btn-login-dismiss">Cerrar</button>
+    <div id="login-modal-overlay" class="hidden">
+      <div id="login-modal">
+        <h2>YouTube está bloqueando la descarga</h2>
+        <p>
+          YouTube cortó la conexión y pide confirmar que no sos un bot. Esto pasa cuando se
+          intenta descargar sin haber iniciado sesión. Iniciá sesión con tu cuenta de Google en
+          el navegador de la izquierda para poder seguir descargando.
+        </p>
+        <div id="login-modal-actions">
+          <button id="btn-login-go">Ir a iniciar sesión</button>
+          <button id="btn-login-dismiss">Cerrar</button>
+        </div>
+      </div>
     </div>
 
     <div id="main">

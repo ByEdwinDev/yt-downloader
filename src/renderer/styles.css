@@ -37,32 +37,65 @@ html, body {
   cursor: not-allowed;
 }
 
-#login-banner {
+#login-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  background: #5c4413;
-  color: #fff;
-  font-size: 13px;
+  justify-content: center;
+  z-index: 1000;
 }
 
-#login-banner.hidden {
+#login-modal-overlay.hidden {
   display: none;
 }
 
-#login-banner button {
+#login-modal {
+  background: #202020;
+  border: 1px solid #5c4413;
+  border-radius: 10px;
+  padding: 20px 24px;
+  max-width: 420px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+#login-modal h2 {
+  margin: 0 0 10px;
+  font-size: 16px;
+  color: #f5c451;
+}
+
+#login-modal p {
+  margin: 0 0 18px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #ddd;
+}
+
+#login-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+#login-modal-actions button {
   background: #2a2a2a;
   color: #eee;
   border: 1px solid #444;
   border-radius: 6px;
-  padding: 5px 10px;
+  padding: 7px 14px;
   cursor: pointer;
   white-space: nowrap;
 }
 
-#login-banner button:hover {
+#login-modal-actions button:hover {
   background: #3a3a3a;
+}
+
+#btn-login-go {
+  background: #d32f2f !important;
+  border-color: #d32f2f !important;
 }
 
 #url-input {
