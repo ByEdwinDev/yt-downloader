@@ -18,12 +18,15 @@ jobs:
           - os: ubuntu-latest
             script: dist:linux
             artifact_name: linux-appimage
-            artifact_path: "dist/*.AppImage"
+            artifact_path: |
+              dist/*.AppImage
+              dist/*.yml
           - os: windows-latest
             script: dist:win
             artifact_name: windows-installers
             artifact_path: |
               dist/*.exe
+              dist/*.yml
 
     runs-on: ${{ matrix.os }}
 

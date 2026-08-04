@@ -1,4 +1,5 @@
 const { app, BrowserWindow, Menu, session, ipcMain, dialog, shell } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -66,9 +67,28 @@ function createWindow() {
   });
 }
 
+autoUpdater.on('update-downloaded', () => {
+  dialog
+    .showMessageBox(mainWindow, {
+      type: 'info',
+      title: 'Actualización disponible',
+      message: 'Se descargó una nueva versión de la app. Se reiniciará para instalarla.',
+      buttons: ['Reiniciar ahora', 'Más tarde'],
+    })
+    .then(({ response }) => {
+      if (response === 0) autoUpdater.quitAndInstall();
+    });
+});
+
+autoUpdater.on('error', (err) => {
+  console.error('[autoUpdater]', err.message);
+});
+
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   createWindow();
+
+  if (app.isPackaged) autoUpdater.checkForUpdatesAndNotify();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
