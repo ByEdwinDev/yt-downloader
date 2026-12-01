@@ -42,10 +42,19 @@ function download(url, destPath, redirectsLeft = 5) {
   });
 }
 
+// Con GITHUB_TOKEN (GitHub Actions lo da automáticamente) las consultas a la
+// API van autenticadas: sin él el límite es de 60 por hora por IP, y los
+// runners de GitHub comparten IP, así que el build podía fallar al azar.
+function githubApiHeaders() {
+  const headers = { 'User-Agent': 'yt-audio-desktop-build-script', Accept: 'application/vnd.github+json' };
+  if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  return headers;
+}
+
 function fetchJson(url, redirectsLeft = 5) {
   return new Promise((resolve, reject) => {
     https
-      .get(url, { headers: { 'User-Agent': 'yt-audio-desktop-build-script', Accept: 'application/vnd.github+json' } }, (res) => {
+      .get(url, { headers: githubApiHeaders() }, (res) => {
         // GitHub responde 301 cuando un repo cambia de nombre o de dueño.
         if ([301, 302, 307, 308].includes(res.statusCode) && res.headers.location && redirectsLeft > 0) {
           res.resume();
