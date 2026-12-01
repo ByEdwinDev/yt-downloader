@@ -13,6 +13,9 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 
 const TEMP_ROOT_NAME = '.yt-audio-desktop-descargando';
+// Carpetas de descargas pausadas o fallidas: se guardan para poder continuar,
+// pero si nadie las retoma en este tiempo se borran al abrir la app.
+const STALE_TEMP_DAYS = 7;
 const MEDIA_EXTENSIONS = new Set(['.mp3', '.mp4', '.m4a', '.webm', '.mkv', '.opus', '.ogg']);
 
 function videoIdFromUrl(url) {
@@ -122,4 +125,39 @@ async function finalizeDownload({ tempDir, downloadDir, url, ffprobePath }) {
   return results;
 }
 
-module.exports = { tempDirFor, finalizeDownload, videoIdFromUrl };
+// Borra carpetas temporales abandonadas (canciones que fallaron y se quitaron
+// de la lista, o pausas que nunca se continuaron).
+function cleanupStaleTempDirs(downloadDir) {
+  const root = path.join(downloadDir, TEMP_ROOT_NAME);
+  let entries;
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  const cutoff = Date.now() - STALE_TEMP_DAYS * 24 * 60 * 60 * 1000;
+  for (const entry of entries) {
+    const dir = path.join(root, entry.name);
+    try {
+      if (fs.statSync(dir).mtimeMs < cutoff) fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // se ignora: se intenta de nuevo la próxima vez
+    }
+  }
+  try {
+    fs.rmdirSync(root);
+  } catch {
+    // no está vacía
+  }
+}
+
+// En Windows las carpetas que empiezan con punto no quedan ocultas: hay que
+// marcarlas a mano para que no aparezcan en la carpeta de música del usuario.
+function ensureTempRoot(downloadDir) {
+  const root = path.join(downloadDir, TEMP_ROOT_NAME);
+  if (fs.existsSync(root)) return;
+  fs.mkdirSync(root, { recursive: true });
+  if (process.platform === 'win32') execFile('attrib', ['+h', root], { windowsHide: true }, () => {});
+}
+
+module.exports = { tempDirFor, finalizeDownload, videoIdFromUrl, cleanupStaleTempDirs, ensureTempRoot };

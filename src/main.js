@@ -188,6 +188,11 @@ app.whenReady().then(() => {
   }
   createWindow();
   potProvider.start();
+  try {
+    outputFiles.cleanupStaleTempDirs(loadConfig().downloadDir);
+  } catch (err) {
+    console.error('[cleanup]', err.message);
+  }
 
   if (app.isPackaged) autoUpdater.checkForUpdatesAndNotify();
 
@@ -507,6 +512,7 @@ async function runDownload(event, { id, url, mode }) {
   // Se descarga a una carpeta temporal propia y al final se mueve a la carpeta
   // elegida (ver output-files.js: evita confundir canciones con el mismo título).
   const tempDir = outputFiles.tempDirFor(config.downloadDir, url);
+  outputFiles.ensureTempRoot(config.downloadDir);
   fs.mkdirSync(tempDir, { recursive: true });
   const outputTemplate = path.join(tempDir, '%(title)s.%(ext)s');
 
