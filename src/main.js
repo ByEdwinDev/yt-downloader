@@ -4,6 +4,8 @@ const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
 const { exportYoutubeCookies } = require('./cookies');
+const ytdlp = require('./ytdlp-updater');
+const updateHistory = require('./update-history');
 
 const YOUTUBE_PARTITION = 'persist:youtube-session';
 const configPath = path.join(app.getPath('userData'), 'config.json');
@@ -17,11 +19,12 @@ function bundledBinDir() {
     : path.join(__dirname, '..', 'resources', 'bin', PLATFORM_DIR);
 }
 
-function resolveBinary(name) {
-  const bundledPath = path.join(bundledBinDir(), name + EXE_SUFFIX);
-  if (fs.existsSync(bundledPath)) return bundledPath;
-  return name; // fallback: resolver desde el PATH del sistema
-}
+updateHistory.init(app.getPath('userData'));
+ytdlp.init({ userDataDir: app.getPath('userData'), bundledBinDir: bundledBinDir(), exeSuffix: EXE_SUFFIX });
+
+// Cliente de YouTube que usa yt-dlp para pedir los videos. Por ahora el que
+// elige yt-dlp por defecto; el reintento con otros clientes lo actualiza.
+let youtubeClient = { id: 'default', label: 'Predeterminado de yt-dlp' };
 
 function loadConfig() {
   try {
@@ -51,6 +54,9 @@ function createWindow() {
   });
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+  // Buscar actualización de yt-dlp una vez que la interfaz está lista para mostrar el progreso.
+  mainWindow.webContents.once('did-finish-load', () => ytdlp.checkForUpdates());
 
   mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
     if (level >= 2) console.log(`[renderer] ${message} (${sourceId}:${line})`);
@@ -84,8 +90,29 @@ autoUpdater.on('error', (err) => {
   console.error('[autoUpdater]', err.message);
 });
 
+ytdlp.onStatus((status) => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ytdlp-update-status', status);
+});
+
+ipcMain.handle('get-system-info', () => ({
+  appVersion: app.getVersion(),
+  ytDlp: ytdlp.getInfo(),
+  youtubeClient,
+  history: updateHistory.getEntries(),
+}));
+
+ipcMain.handle('check-ytdlp-update', async () => {
+  await ytdlp.checkForUpdates();
+  return ytdlp.getInfo();
+});
+
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  try {
+    updateHistory.recordAppVersion(app.getVersion());
+  } catch (err) {
+    console.error('[history]', err.message);
+  }
   createWindow();
 
   if (app.isPackaged) autoUpdater.checkForUpdatesAndNotify();
@@ -161,7 +188,7 @@ function friendlyDownloadError(rawStderr) {
 ipcMain.handle('get-video-info', async (event, { url }) => {
   const ytSession = session.fromPartition(YOUTUBE_PARTITION);
   const cookiesPath = await exportYoutubeCookies(ytSession);
-  const ytDlpPath = resolveBinary('yt-dlp');
+  const ytDlpPath = ytdlp.getPath();
 
   const args = ['-j', '--no-playlist', '--cookies', cookiesPath, ...jsRuntimeArgs(), url];
 
@@ -200,7 +227,7 @@ const MIX_ITEM_CAP = 50;
 ipcMain.handle('get-playlist-info', async (event, { url }) => {
   const ytSession = session.fromPartition(YOUTUBE_PARTITION);
   const cookiesPath = await exportYoutubeCookies(ytSession);
-  const ytDlpPath = resolveBinary('yt-dlp');
+  const ytDlpPath = ytdlp.getPath();
 
   const isMix = /[?&]list=RD/i.test(url);
   const args = ['--flat-playlist', '-j', '--cookies', cookiesPath, ...jsRuntimeArgs()];
@@ -251,7 +278,7 @@ ipcMain.handle('start-download', async (event, { id, url, mode }) => {
   const cookiesPath = await exportYoutubeCookies(ytSession);
 
   const outputTemplate = path.join(config.downloadDir, '%(title)s.%(ext)s');
-  const ytDlpPath = resolveBinary('yt-dlp');
+  const ytDlpPath = ytdlp.getPath();
 
   const args =
     mode === 'audio'

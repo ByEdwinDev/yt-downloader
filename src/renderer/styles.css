@@ -360,3 +360,186 @@ html, body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* --- Modales genéricos (actualización e información) --- */
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.modal-overlay.hidden,
+.hidden {
+  display: none !important;
+}
+
+.modal {
+  background: #202020;
+  border: 1px solid #333;
+  border-radius: 10px;
+  padding: 20px 24px;
+  width: 380px;
+  max-width: calc(100vw - 40px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.modal h2 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+
+.modal p {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #ddd;
+}
+
+.modal-actions,
+#update-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.modal button {
+  background: #2a2a2a;
+  color: #eee;
+  border: 1px solid #444;
+  border-radius: 6px;
+  padding: 7px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.modal button:hover {
+  background: #3a3a3a;
+}
+
+.modal button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Modal de actualización de yt-dlp */
+
+#update-modal {
+  text-align: center;
+}
+
+.update-icon {
+  color: #d32f2f;
+  margin: 4px auto 8px;
+  width: 40px;
+  height: 40px;
+}
+
+.update-icon[data-state='busy'] svg {
+  animation: update-bounce 1.1s ease-in-out infinite;
+}
+
+.update-icon[data-state='done'] {
+  color: #2e7d32;
+}
+
+.update-icon[data-state='error'] {
+  color: #e6a23c;
+}
+
+@keyframes update-bounce {
+  0%, 100% { transform: translateY(-3px); }
+  50% { transform: translateY(3px); }
+}
+
+#update-modal-progress {
+  position: relative;
+  height: 8px;
+  background: #111;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+#update-modal-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: #d32f2f;
+  transition: width 0.2s ease;
+}
+
+#update-modal-progress.indeterminate #update-modal-progress-fill {
+  width: 35%;
+  animation: update-indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes update-indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
+/* Panel de información */
+
+#info-modal {
+  width: 460px;
+}
+
+#info-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  margin: 0 0 16px;
+  font-size: 13px;
+}
+
+#info-list dt {
+  color: #999;
+}
+
+#info-list dd {
+  margin: 0;
+  color: #eee;
+  word-break: break-word;
+}
+
+#info-modal h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #aaa;
+  font-weight: 600;
+}
+
+#info-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid #333;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+#info-history li {
+  display: flex;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid #2a2a2a;
+}
+
+#info-history li:last-child {
+  border-bottom: none;
+}
+
+.info-history-date {
+  color: #888;
+  flex-shrink: 0;
+}
+
+.info-history-empty {
+  color: #666;
+}

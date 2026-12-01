@@ -385,3 +385,155 @@ btnPauseAll.addEventListener('click', () => {
 btnClearList.addEventListener('click', clearQueue);
 
 renderQueue();
+
+// --- Actualización de yt-dlp ---
+
+const updateModalOverlay = document.getElementById('update-modal-overlay');
+const updateModalIcon = document.getElementById('update-modal-icon');
+const updateModalTitle = document.getElementById('update-modal-title');
+const updateModalText = document.getElementById('update-modal-text');
+const updateModalProgress = document.getElementById('update-modal-progress');
+const updateModalFill = document.getElementById('update-modal-progress-fill');
+const updateModalActions = document.getElementById('update-modal-actions');
+const btnUpdateModalClose = document.getElementById('btn-update-modal-close');
+
+let updateModalTimer = null;
+
+function showUpdateModal({ title, text, percent = null, progress = true, closable = false, state = 'busy' }) {
+  clearTimeout(updateModalTimer);
+  updateModalOverlay.classList.remove('hidden');
+  updateModalIcon.dataset.state = state;
+  updateModalTitle.textContent = title;
+  updateModalText.textContent = text;
+  updateModalProgress.classList.toggle('hidden', !progress);
+  updateModalProgress.classList.toggle('indeterminate', progress && percent === null);
+  updateModalFill.style.width = percent === null ? '' : `${percent}%`;
+  updateModalActions.classList.toggle('hidden', !closable);
+}
+
+function hideUpdateModal() {
+  clearTimeout(updateModalTimer);
+  updateModalOverlay.classList.add('hidden');
+}
+
+btnUpdateModalClose.addEventListener('click', hideUpdateModal);
+
+// El modal solo aparece cuando realmente se descarga algo; la consulta de
+// versión es rápida y no hace falta interrumpir al usuario por eso.
+let updateModalShown = false;
+
+window.api.onYtDlpUpdateStatus((status) => {
+  if (status.state === 'downloading') {
+    updateModalShown = true;
+    const pct = typeof status.percent === 'number' ? Math.round(status.percent) : null;
+    showUpdateModal({
+      title: 'Actualizando yt-dlp',
+      text: `Descargando la versión ${status.version}${pct !== null ? ` (${pct}%)` : ''}...`,
+      percent: pct,
+    });
+  } else if (status.state === 'verifying') {
+    showUpdateModal({ title: 'Actualizando yt-dlp', text: 'Verificando la descarga...', percent: 100 });
+  } else if (status.state === 'updated') {
+    updateModalShown = false;
+    showUpdateModal({
+      title: 'yt-dlp actualizado',
+      text: `Ahora usás la versión ${status.version}.`,
+      progress: false,
+      state: 'done',
+    });
+    updateModalTimer = setTimeout(hideUpdateModal, 2500);
+  } else if (status.state === 'error' && updateModalShown) {
+    updateModalShown = false;
+    showUpdateModal({
+      title: 'No se pudo actualizar yt-dlp',
+      text: `Se sigue usando la versión ${status.version || 'actual'}. Detalle: ${status.error}`,
+      progress: false,
+      closable: true,
+      state: 'error',
+    });
+  }
+
+  if (!infoModalOverlay.classList.contains('hidden')) refreshInfoModal();
+});
+
+// --- Panel de información (versiones, cliente e historial) ---
+
+const btnInfo = document.getElementById('btn-info');
+const infoModalOverlay = document.getElementById('info-modal-overlay');
+const btnInfoClose = document.getElementById('btn-info-close');
+const btnInfoCheck = document.getElementById('btn-info-check');
+
+const YTDLP_SOURCE_LABELS = {
+  updated: 'Actualizado automáticamente',
+  bundled: 'Incluido con la app',
+  system: 'Instalado en el sistema',
+};
+
+function formatDate(iso) {
+  if (!iso) return '-';
+  return new Date(iso).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function describeLastCheck(lastCheck, status) {
+  if (status && (status.state === 'checking' || status.state === 'downloading' || status.state === 'verifying')) {
+    return 'Buscando ahora...';
+  }
+  if (!lastCheck) return 'Todavía no se buscó';
+  const when = formatDate(lastCheck.date);
+  if (lastCheck.result === 'up-to-date') return `${when}: ya estaba al día`;
+  if (lastCheck.result === 'updated') return `${when}: se actualizó a ${lastCheck.latestVersion}`;
+  return `${when}: error (${lastCheck.error})`;
+}
+
+function describeHistoryEntry(entry) {
+  const name = entry.type === 'app' ? 'App' : 'yt-dlp';
+  if (!entry.previousVersion) {
+    return entry.type === 'app' ? `App: versión ${entry.version} (primer registro)` : `yt-dlp: se descargó la versión ${entry.version}`;
+  }
+  return `${name}: ${entry.previousVersion} → ${entry.version}`;
+}
+
+async function refreshInfoModal() {
+  const info = await window.api.getSystemInfo();
+  document.getElementById('info-app-version').textContent = info.appVersion;
+  document.getElementById('info-ytdlp-version').textContent = info.ytDlp.version || 'No encontrado';
+  document.getElementById('info-ytdlp-source').textContent = YTDLP_SOURCE_LABELS[info.ytDlp.source] || '-';
+  document.getElementById('info-client').textContent = info.youtubeClient.label;
+  document.getElementById('info-last-check').textContent = describeLastCheck(info.ytDlp.lastCheck, info.ytDlp.status);
+
+  const busy = ['checking', 'downloading', 'verifying'].includes(info.ytDlp.status && info.ytDlp.status.state);
+  btnInfoCheck.disabled = busy;
+  btnInfoCheck.textContent = busy ? 'Buscando...' : 'Buscar actualización de yt-dlp';
+
+  const list = document.getElementById('info-history');
+  list.innerHTML = '';
+  if (info.history.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'info-history-empty';
+    li.textContent = 'Sin actualizaciones registradas todavía.';
+    list.appendChild(li);
+  }
+  for (const entry of info.history) {
+    const li = document.createElement('li');
+    const date = document.createElement('span');
+    date.className = 'info-history-date';
+    date.textContent = formatDate(entry.date);
+    const text = document.createElement('span');
+    text.textContent = describeHistoryEntry(entry);
+    li.appendChild(date);
+    li.appendChild(text);
+    list.appendChild(li);
+  }
+}
+
+btnInfo.addEventListener('click', () => {
+  infoModalOverlay.classList.remove('hidden');
+  refreshInfoModal();
+});
+btnInfoClose.addEventListener('click', () => infoModalOverlay.classList.add('hidden'));
+btnInfoCheck.addEventListener('click', async () => {
+  btnInfoCheck.disabled = true;
+  btnInfoCheck.textContent = 'Buscando...';
+  await window.api.checkYtDlpUpdate();
+  refreshInfoModal();
+});

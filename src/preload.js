@@ -11,4 +11,9 @@ contextBridge.exposeInMainWorld('api', {
   onDownloadProgress: (callback) => {
     ipcRenderer.on('download-progress', (_event, data) => callback(data));
   },
+  getSystemInfo: () => ipcRenderer.invoke('get-system-info'),
+  checkYtDlpUpdate: () => ipcRenderer.invoke('check-ytdlp-update'),
+  onYtDlpUpdateStatus: (callback) => {
+    ipcRenderer.on('ytdlp-update-status', (_event, data) => callback(data));
+  },
 });

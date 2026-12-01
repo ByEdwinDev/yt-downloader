@@ -25,6 +25,7 @@
       </label>
       <button id="btn-choose-dir" title="Elegir carpeta de descargas">Carpeta</button>
       <button id="btn-open-dir" title="Abrir carpeta de descargas">Abrir carpeta</button>
+      <button id="btn-info" title="Versiones e historial de actualizaciones">Info</button>
     </div>
 
     <div id="login-modal-overlay" class="hidden">
@@ -38,6 +39,42 @@
         <div id="login-modal-actions">
           <button id="btn-login-go">Ir a iniciar sesión</button>
           <button id="btn-login-dismiss">Cerrar</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="update-modal-overlay" class="modal-overlay hidden">
+      <div id="update-modal" class="modal">
+        <div id="update-modal-icon" class="update-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="40" height="40">
+            <path d="M12 3v12m0 0l-5-5m5 5l5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M4 19h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </div>
+        <h2 id="update-modal-title">Actualizando yt-dlp</h2>
+        <p id="update-modal-text">Descargando la última versión del motor de descargas...</p>
+        <div id="update-modal-progress"><div id="update-modal-progress-fill"></div></div>
+        <div id="update-modal-actions" class="hidden">
+          <button id="btn-update-modal-close">Cerrar</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="info-modal-overlay" class="modal-overlay hidden">
+      <div id="info-modal" class="modal">
+        <h2>Información</h2>
+        <dl id="info-list">
+          <dt>Versión de la app</dt><dd id="info-app-version">-</dd>
+          <dt>Versión de yt-dlp</dt><dd id="info-ytdlp-version">-</dd>
+          <dt>Origen de yt-dlp</dt><dd id="info-ytdlp-source">-</dd>
+          <dt>Cliente de YouTube</dt><dd id="info-client">-</dd>
+          <dt>Última búsqueda</dt><dd id="info-last-check">-</dd>
+        </dl>
+        <h3>Historial de actualizaciones</h3>
+        <ul id="info-history"></ul>
+        <div class="modal-actions">
+          <button id="btn-info-check">Buscar actualización de yt-dlp</button>
+          <button id="btn-info-close">Cerrar</button>
         </div>
       </div>
     </div>
