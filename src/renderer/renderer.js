@@ -116,7 +116,7 @@ function renderQueue() {
   if (queue.length === 0) {
     const empty = document.createElement('div');
     empty.id = 'queue-empty';
-    empty.textContent = 'Lista vacía. Agregá un video con el link o navegando en el panel de la izquierda.';
+    empty.textContent = 'Lista vacía. Agrega un video con el link o navegando en el panel de la izquierda.';
     queueList.appendChild(empty);
     return;
   }
@@ -527,7 +527,7 @@ window.api.onYtDlpUpdateStatus((status) => {
     updateModalShown = false;
     showUpdateModal({
       title: 'yt-dlp actualizado',
-      text: `Ahora usás la versión ${status.version}.`,
+      text: `Ahora usas la versión ${status.version}.`,
       progress: false,
       state: 'done',
     });

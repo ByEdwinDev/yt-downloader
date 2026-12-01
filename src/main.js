@@ -83,7 +83,7 @@ function createWindow() {
       type: 'question',
       title: 'Descargas en curso',
       message: `Hay ${count} descarga${count === 1 ? '' : 's'} en curso.`,
-      detail: 'Si cerrás la app ahora se van a cortar. Lo que ya se bajó queda guardado y se puede continuar después.',
+      detail: 'Si cierras la app ahora se van a cortar. Lo que ya se bajó queda guardado y se puede continuar después.',
       buttons: ['Cerrar igual', 'Cancelar'],
       defaultId: 1,
       cancelId: 1,
@@ -240,7 +240,7 @@ function friendlyDownloadError(rawStderr) {
   const message = errorLine.replace(/^ERROR:\s*/, '');
 
   if (LOGIN_REQUIRED_PATTERN.test(message)) {
-    return 'YouTube bloqueó la descarga sin una sesión iniciada (error 403 o "no sos un bot"). Volvé a iniciar sesión en el navegador embebido.';
+    return 'YouTube bloqueó la descarga sin una sesión iniciada (error 403 o "no eres un bot"). Vuelve a iniciar sesión en el navegador embebido.';
   }
   if (/private video/i.test(message)) return 'Este video es privado.';
   if (/video unavailable|no longer available/i.test(message)) {
@@ -271,11 +271,11 @@ function safeHandle(channel, handler) {
 
 function friendlyInternalError(err) {
   if (err.code === 'EACCES' || err.code === 'EPERM' || err.code === 'EROFS') {
-    return 'No hay permiso para guardar en la carpeta de descargas. Elegí otra con el botón "Carpeta".';
+    return 'No hay permiso para guardar en la carpeta de descargas. Elige otra con el botón "Carpeta".';
   }
   if (err.code === 'ENOSPC') return 'No queda espacio libre en el disco de la carpeta de descargas.';
   if (err.code === 'ENOENT') {
-    return 'No se encontró la carpeta de descargas (¿se desconectó una memoria USB?). Elegí otra con el botón "Carpeta".';
+    return 'No se encontró la carpeta de descargas (¿se desconectó una memoria USB?). Elige otra con el botón "Carpeta".';
   }
   return `Error interno: ${err.message}`;
 }
