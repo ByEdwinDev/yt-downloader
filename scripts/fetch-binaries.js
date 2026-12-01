@@ -21,6 +21,14 @@ if (platform !== '--check-updates' && !['win', 'linux'].includes(platform)) {
 
 const outDir = path.join(ROOT, 'resources', 'bin', platform);
 
+// En Windows usamos el tar.exe del sistema (bsdtar, viene con Windows 10/11),
+// que abre .zip y .tar.gz. Con la ruta completa, para no tomar el tar de Git
+// (GNU tar), que no abre .zip y confunde "C:" con un servidor remoto.
+function tarCommand() {
+  if (process.platform !== 'win32') return 'tar';
+  return `"${path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')}"`;
+}
+
 function download(url, destPath, redirectsLeft = 5) {
   return new Promise((resolve, reject) => {
     https
@@ -117,22 +125,16 @@ async function fetchFfmpeg() {
   console.log('Extrayendo ffmpeg/ffprobe...');
   const folderName = assetName.replace(/\.(zip|tar\.xz)$/, '');
 
-  if (platform === 'linux') {
-    execSync(
-      `tar -xf "${archivePath}" -C "${outDir}" --strip-components=2 "${folderName}/bin/ffmpeg" "${folderName}/bin/ffprobe"`,
-      { stdio: 'inherit' }
-    );
-    fs.chmodSync(path.join(outDir, 'ffmpeg'), 0o755);
-    fs.chmodSync(path.join(outDir, 'ffprobe'), 0o755);
-  } else {
-    const tmpExtractDir = path.join(outDir, '_extract_tmp');
-    execSync(
-      `powershell -NoProfile -Command "Expand-Archive -Path '${archivePath}' -DestinationPath '${tmpExtractDir}' -Force"`,
-      { stdio: 'inherit' }
-    );
-    fs.renameSync(path.join(tmpExtractDir, folderName, 'bin', 'ffmpeg.exe'), path.join(outDir, 'ffmpeg.exe'));
-    fs.renameSync(path.join(tmpExtractDir, folderName, 'bin', 'ffprobe.exe'), path.join(outDir, 'ffprobe.exe'));
-    fs.rmSync(tmpExtractDir, { recursive: true, force: true });
+  // Se extraen solo ffmpeg y ffprobe, igual en Linux (.tar.xz) y Windows (.zip).
+  const exe = platform === 'win' ? '.exe' : '';
+  execSync(
+    `${tarCommand()} -xf "${archivePath}" -C "${outDir}" --strip-components=2 "${folderName}/bin/ffmpeg${exe}" "${folderName}/bin/ffprobe${exe}"`,
+    { stdio: 'inherit' }
+  );
+  for (const name of ['ffmpeg', 'ffprobe']) {
+    const binPath = path.join(outDir, name + exe);
+    if (!fs.existsSync(binPath)) throw new Error(`No se extrajo ${name}${exe} de ${assetName}`);
+    if (platform === 'linux') fs.chmodSync(binPath, 0o755);
   }
 
   fs.unlinkSync(archivePath);
@@ -151,15 +153,14 @@ async function fetchDeno() {
   await download(asset.browser_download_url, archivePath);
 
   console.log('Extrayendo deno...');
+  const denoName = platform === 'win' ? 'deno.exe' : 'deno';
   if (platform === 'linux') {
     execSync(`unzip -o "${archivePath}" -d "${outDir}"`, { stdio: 'inherit' });
-    fs.chmodSync(path.join(outDir, 'deno'), 0o755);
   } else {
-    execSync(
-      `powershell -NoProfile -Command "Expand-Archive -Path '${archivePath}' -DestinationPath '${outDir}' -Force"`,
-      { stdio: 'inherit' }
-    );
+    execSync(`${tarCommand()} -xf "${archivePath}" -C "${outDir}" ${denoName}`, { stdio: 'inherit' });
   }
+  if (!fs.existsSync(path.join(outDir, denoName))) throw new Error(`No se extrajo ${denoName} de ${assetName}`);
+  if (platform === 'linux') fs.chmodSync(path.join(outDir, 'deno'), 0o755);
 
   fs.unlinkSync(archivePath);
   console.log(`  -> ${outDir}`);
@@ -188,7 +189,7 @@ async function fetchPotProvider() {
   const archivePath = path.join(potDir, 'source.tar.gz');
   await download(`https://github.com/${repo}/archive/refs/tags/${tag}.tar.gz`, archivePath);
   const topFolder = `bgutil-ytdlp-pot-provider-${tag.replace(/^v/, '')}`;
-  execSync(`tar -xzf "${archivePath}" -C "${potDir}" --strip-components=1 "${topFolder}/server"`, { stdio: 'inherit' });
+  execSync(`${tarCommand()} -xzf "${archivePath}" -C "${potDir}" --strip-components=1 "${topFolder}/server"`, { stdio: 'inherit' });
   fs.unlinkSync(archivePath);
 
   const serverDir = path.join(potDir, 'server');
