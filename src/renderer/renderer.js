@@ -24,6 +24,12 @@ let currentBrowsedTitle = null;
 let queue = [];
 let nextId = 1;
 let batchPaused = false;
+let batchWaiting = null; // { id, cancel } mientras se espera entre canciones de "Descargar todo"
+
+// Pausa al azar entre canciones de "Descargar todo", para no pedirle a YouTube
+// decenas de canciones seguidas desde la misma IP (eso es lo que hace un bot).
+const BATCH_DELAY_MIN_SECONDS = 3;
+const BATCH_DELAY_MAX_SECONDS = 8;
 
 function getVideoId(url) {
   try {
@@ -96,7 +102,7 @@ function findItem(id) {
 
 function renderQueue() {
   queueCount.textContent = `${queue.length} video${queue.length === 1 ? '' : 's'}`;
-  const anyDownloading = queue.some((i) => i.status === 'downloading');
+  const anyDownloading = queue.some((i) => i.status === 'downloading') || batchWaiting !== null;
   const anyPaused = queue.some((i) => i.status === 'paused');
   const anyPending = queue.some((i) => i.status === 'pending' || i.status === 'error' || i.status === 'paused');
   btnClearList.disabled = queue.length === 0;
@@ -121,6 +127,9 @@ function renderQueue() {
 }
 
 function statusLabel(item) {
+  if (item.status === 'pending' && item.waitSeconds) {
+    return `Esperando ${item.waitSeconds} s para no saturar a YouTube...`;
+  }
   if (item.status === 'pending') return 'Pendiente';
   if (item.status === 'downloading') return item.line || 'Descargando...';
   if (item.status === 'paused') return 'Pausado';
@@ -318,18 +327,78 @@ btnLoginDismiss.addEventListener('click', hideLoginModal);
 
 function pauseAll() {
   batchPaused = true;
+  if (batchWaiting) batchWaiting.cancel();
   const current = queue.find((i) => i.status === 'downloading');
   if (current) window.api.pauseDownload(current.id);
 }
 
+// Espera mostrando una cuenta regresiva en la canción que sigue.
+// Devuelve false si se canceló (por "Pausar" o porque quitaron la canción).
+function waitBeforeNext(id, seconds) {
+  return new Promise((resolve) => {
+    let remaining = seconds;
+    let timer = null;
+
+    const finish = (completed) => {
+      clearInterval(timer);
+      batchWaiting = null;
+      const item = findItem(id);
+      if (item) item.waitSeconds = 0;
+      renderQueue();
+      resolve(completed);
+    };
+
+    batchWaiting = { id, cancel: () => finish(false) };
+    const item = findItem(id);
+    if (item) item.waitSeconds = remaining;
+    renderQueue();
+
+    timer = setInterval(() => {
+      remaining -= 1;
+      const current = findItem(id);
+      if (!current) return finish(false);
+      if (remaining <= 0) return finish(true);
+      current.waitSeconds = remaining;
+      renderQueue();
+    }, 1000);
+  });
+}
+
+function randomBatchDelay() {
+  const span = BATCH_DELAY_MAX_SECONDS - BATCH_DELAY_MIN_SECONDS;
+  return BATCH_DELAY_MIN_SECONDS + Math.floor(Math.random() * (span + 1));
+}
+
+let batchRunning = false;
+
 async function downloadAll() {
+  if (batchRunning) return;
+  batchRunning = true;
   batchPaused = false;
-  const pending = queue
-    .filter((i) => i.status === 'pending' || i.status === 'error' || i.status === 'paused')
-    .map((i) => i.id);
-  for (const id of pending) {
-    if (batchPaused) break;
-    await downloadItem(id);
+  try {
+    const pending = queue
+      .filter((i) => i.status === 'pending' || i.status === 'error' || i.status === 'paused')
+      .map((i) => i.id);
+    let previousHitYoutube = false;
+
+    for (const id of pending) {
+      if (batchPaused) break;
+      const item = findItem(id);
+      if (!item || item.status === 'downloading' || item.status === 'done') continue;
+
+      // Sin espera antes de la primera canción, solo entre una y otra.
+      if (previousHitYoutube) {
+        const completed = await waitBeforeNext(id, randomBatchDelay());
+        if (!completed || batchPaused) continue;
+      }
+
+      await downloadItem(id);
+      const after = findItem(id);
+      previousHitYoutube = !after || after.status !== 'paused';
+    }
+  } finally {
+    batchRunning = false;
+    renderQueue();
   }
 }
 
@@ -379,7 +448,7 @@ btnOpenDir.addEventListener('click', () => window.api.openDownloadDir());
 
 btnDownloadAll.addEventListener('click', downloadAll);
 btnPauseAll.addEventListener('click', () => {
-  if (queue.some((i) => i.status === 'downloading')) {
+  if (queue.some((i) => i.status === 'downloading') || batchWaiting) {
     pauseAll();
   } else {
     downloadAll();
