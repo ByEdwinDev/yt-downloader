@@ -2,7 +2,6 @@ const { app, BrowserWindow, Menu, session, ipcMain, dialog, shell } = require('e
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
-const { spawn } = require('child_process');
 const { exportYoutubeCookies } = require('./cookies');
 const ytdlp = require('./ytdlp-updater');
 const updateHistory = require('./update-history');
@@ -10,6 +9,9 @@ const youtubeClient = require('./youtube-client');
 const potProvider = require('./pot-provider');
 const { spawnTree, killTree } = require('./process-tree');
 const outputFiles = require('./output-files');
+const messages = require('./ytdlp-messages');
+const options = require('./ytdlp-options');
+const { createSlotPool } = require('./slot-pool');
 
 const YOUTUBE_PARTITION = 'persist:youtube-session';
 const configPath = path.join(app.getPath('userData'), 'config.json');
@@ -205,6 +207,7 @@ app.whenReady().then(() => {
 // corriendo solos en segundo plano.
 app.on('will-quit', () => {
   for (const id of [...runningDownloads.keys()]) stopDownload(id);
+  for (const proc of runningLookups) killTree(proc);
   potProvider.stop();
 });
 
@@ -228,15 +231,11 @@ ipcMain.handle('open-download-dir', () => {
   shell.openPath(config.downloadDir);
 });
 
-function parseProgress(line) {
-  const match = line.match(/\[download\]\s+([\d.]+)% of/);
-  if (match) return parseFloat(match[1]);
-  return null;
-}
+// --- Ejecutar yt-dlp ---
 
 function ffmpegLocationArgs() {
-  const ffmpegDir = bundledBinDir();
-  return fs.existsSync(ffmpegDir) ? ['--ffmpeg-location', ffmpegDir] : [];
+  const ffmpegPath = path.join(bundledBinDir(), 'ffmpeg' + EXE_SUFFIX);
+  return fs.existsSync(ffmpegPath) ? ['--ffmpeg-location', bundledBinDir()] : [];
 }
 
 // yt-dlp necesita un runtime de JS para resolver los desafíos de firma de YouTube.
@@ -247,13 +246,60 @@ function jsRuntimeArgs() {
   return fs.existsSync(denoPath) ? ['--js-runtimes', `deno:${denoPath}`] : [];
 }
 
-const LOGIN_REQUIRED_PATTERN = /sign in to confirm|not a bot|http error 403|403: forbidden/i;
+// Argumentos que van en toda llamada a yt-dlp: sesión (cookies), runtime de
+// JS, ffmpeg, proveedor de PO Token y cliente de YouTube.
+async function commonYtDlpArgs({ client = youtubeClient.getCurrent(), waitForPot = true } = {}) {
+  const cookiesPath = await exportYoutubeCookies(session.fromPartition(YOUTUBE_PARTITION));
+  return [
+    '--cookies',
+    cookiesPath,
+    ...ffmpegLocationArgs(),
+    ...jsRuntimeArgs(),
+    ...(await potProvider.ytdlpArgs({ waitIfStarting: waitForPot })),
+    ...youtubeClient.extractorArgs(client),
+  ];
+}
 
-// Errores típicos de cuando YouTube bloquea o rompe un cliente en particular:
-// vale la pena reintentar con otro. Los demás (privado, no existe, sin
-// internet...) fallarían igual con cualquier cliente.
-const RETRY_WITH_OTHER_CLIENT_PATTERN =
-  /sign in to confirm|not a bot|http error 403|403: forbidden|http error 400|precondition check failed|requested format is not available|only images are available|no video formats found|page needs to be reloaded|nsig|signature extraction|po token|failed to extract any player response/i;
+// Procesos de yt-dlp en curso que no son descargas (título, playlist): se
+// cortan también al cerrar la app.
+const runningLookups = new Set();
+
+// Corre yt-dlp una vez. onStdout/onStderr reciben el texto a medida que llega.
+// Devuelve { code, stdout, stderr, spawnError }. Con trackAs, el proceso se
+// registra para que "Pausar" pueda cortarlo.
+function runYtDlp(args, { onStdout, onStderr, trackAs } = {}) {
+  return new Promise((resolve) => {
+    const proc = spawnTree(ytdlp.getPath(), args);
+    let stdout = '';
+    let stderr = '';
+    if (trackAs !== undefined) runningDownloads.set(trackAs, proc);
+    else runningLookups.add(proc);
+
+    const untrack = () => {
+      if (trackAs !== undefined) runningDownloads.delete(trackAs);
+      else runningLookups.delete(proc);
+    };
+
+    proc.stdout.on('data', (data) => {
+      const text = data.toString();
+      stdout += text;
+      if (onStdout) onStdout(text);
+    });
+    proc.stderr.on('data', (data) => {
+      const text = data.toString();
+      stderr += text;
+      if (onStderr) onStderr(text);
+    });
+    proc.on('close', (code) => {
+      untrack();
+      resolve({ code, stdout, stderr, paused: Boolean(proc._paused) });
+    });
+    proc.on('error', (err) => {
+      untrack();
+      resolve({ code: null, stdout, stderr: err.message, spawnError: true, paused: Boolean(proc._paused) });
+    });
+  });
+}
 
 // ¿Hay una sesión de Google iniciada en el navegador de la app? Sirve para
 // distinguir "falta iniciar sesión" de "YouTube bloqueó la IP por un rato".
@@ -266,30 +312,6 @@ async function hasYoutubeSession() {
   return cookies.some((c) => ['LOGIN_INFO', 'SAPISID', '__Secure-3PAPISID'].includes(c.name));
 }
 
-function friendlyDownloadError(rawStderr, { loggedIn = false } = {}) {
-  const lines = rawStderr.split('\n').map((l) => l.trim()).filter(Boolean);
-  const errorLine = [...lines].reverse().find((l) => l.startsWith('ERROR:')) || lines[lines.length - 1] || '';
-  const message = errorLine.replace(/^ERROR:\s*/, '');
-
-  if (LOGIN_REQUIRED_PATTERN.test(message)) {
-    return loggedIn
-      ? 'YouTube está bloqueando temporalmente las descargas desde tu conexión (ya se probaron todos los clientes). Suele durar unas horas.'
-      : 'YouTube pide confirmar que no eres un bot. Inicia sesión con tu cuenta de Google en el navegador de la app y vuelve a intentar.';
-  }
-  if (/private video/i.test(message)) return 'Este video es privado.';
-  if (/video unavailable|no longer available/i.test(message)) {
-    return 'El video no está disponible (fue eliminado o no existe).';
-  }
-  if (/members-only/i.test(message)) return 'Este video es exclusivo para miembros del canal.';
-  if (/age.?restrict/i.test(message)) return 'El video tiene restricción de edad y no se pudo verificar la cuenta.';
-  if (/not available in your country|blocked it/i.test(message)) return 'El video está bloqueado en tu región.';
-  if (/network|timed out|timeout|getaddrinfo|ENOTFOUND|ECONNRESET/i.test(message)) {
-    return 'Hubo un problema de conexión a internet.';
-  }
-  if (!message) return 'Ocurrió un error desconocido al descargar.';
-  return message;
-}
-
 // Cualquier error inesperado se devuelve como un error normal: si la promesa
 // se rechazara, la canción quedaría trabada en "Descargando..." en la interfaz.
 function safeHandle(channel, handler) {
@@ -298,128 +320,34 @@ function safeHandle(channel, handler) {
       return await handler(event, payload);
     } catch (err) {
       console.error(`[${channel}]`, err);
-      return { success: false, error: friendlyInternalError(err) };
+      return { success: false, error: messages.friendlyInternalError(err) };
     }
   });
 }
 
-function friendlyInternalError(err) {
-  if (err.code === 'EACCES' || err.code === 'EPERM' || err.code === 'EROFS') {
-    return 'No hay permiso para guardar en la carpeta de descargas. Elige otra con el botón "Carpeta".';
-  }
-  if (err.code === 'ENOSPC') return 'No queda espacio libre en el disco de la carpeta de descargas.';
-  if (err.code === 'ENOENT') {
-    return 'No se encontró la carpeta de descargas (¿se desconectó una memoria USB?). Elige otra con el botón "Carpeta".';
-  }
-  return `Error interno: ${err.message}`;
-}
+// --- Título y playlists ---
 
+// Para consultas rápidas no se espera a que arranque el servidor de PO Token.
 safeHandle('get-video-info', async (event, { url }) => {
-  const ytSession = session.fromPartition(YOUTUBE_PARTITION);
-  const cookiesPath = await exportYoutubeCookies(ytSession);
-  const ytDlpPath = ytdlp.getPath();
-
-  const args = ['-j', '--no-playlist', '--cookies', cookiesPath, ...jsRuntimeArgs(), ...(await potProvider.ytdlpArgs({ waitIfStarting: false })), ...youtubeClient.extractorArgs(youtubeClient.getCurrent()), url];
-
-  return new Promise((resolve) => {
-    const proc = spawn(ytDlpPath, args);
-    let stdout = '';
-    let stderr = '';
-
-    proc.stdout.on('data', (data) => (stdout += data.toString()));
-    proc.stderr.on('data', (data) => (stderr += data.toString()));
-
-    proc.on('close', (code) => {
-      if (code !== 0) {
-        resolve({ success: false, error: stderr.trim().split('\n').pop() || `código ${code}` });
-        return;
-      }
-      try {
-        const info = JSON.parse(stdout);
-        resolve({
-          success: true,
-          title: info.title,
-          thumbnail: info.thumbnail,
-          duration: info.duration,
-        });
-      } catch (err) {
-        resolve({ success: false, error: 'No se pudo leer la información del video' });
-      }
-    });
-
-    proc.on('error', (err) => resolve({ success: false, error: err.message }));
-  });
+  const args = [...options.videoInfoArgs(), ...(await commonYtDlpArgs({ waitForPot: false })), url];
+  const result = await runYtDlp(args);
+  if (result.code !== 0) return { success: false, error: messages.lastErrorLine(result.stderr) || `código ${result.code}` };
+  try {
+    return { success: true, ...options.parseVideoInfo(result.stdout) };
+  } catch {
+    return { success: false, error: 'No se pudo leer la información del video' };
+  }
 });
-
-const MIX_ITEM_CAP = 50;
 
 safeHandle('get-playlist-info', async (event, { url }) => {
-  const ytSession = session.fromPartition(YOUTUBE_PARTITION);
-  const cookiesPath = await exportYoutubeCookies(ytSession);
-  const ytDlpPath = ytdlp.getPath();
-
-  const isMix = /[?&]list=RD/i.test(url);
-  const args = ['--flat-playlist', '-j', '--cookies', cookiesPath, ...jsRuntimeArgs(), ...(await potProvider.ytdlpArgs({ waitIfStarting: false })), ...youtubeClient.extractorArgs(youtubeClient.getCurrent())];
-  if (isMix) args.push('--playlist-items', `1-${MIX_ITEM_CAP}`);
-  args.push(url);
-
-  return new Promise((resolve) => {
-    const proc = spawn(ytDlpPath, args);
-    let stdout = '';
-    let stderr = '';
-
-    proc.stdout.on('data', (data) => (stdout += data.toString()));
-    proc.stderr.on('data', (data) => (stderr += data.toString()));
-
-    proc.on('close', (code) => {
-      const items = [];
-      for (const line of stdout.trim().split('\n')) {
-        if (!line) continue;
-        try {
-          const entry = JSON.parse(line);
-          if (!entry.id) continue;
-          items.push({
-            id: entry.id,
-            url: `https://www.youtube.com/watch?v=${entry.id}`,
-            title: entry.title || entry.id,
-            thumbnail: `https://i.ytimg.com/vi/${entry.id}/hqdefault.jpg`,
-          });
-        } catch {
-          // línea no parseable, se ignora
-        }
-      }
-      if (items.length === 0) {
-        resolve({ success: false, error: stderr.trim().split('\n').pop() || `código ${code}` });
-      } else {
-        resolve({ success: true, items });
-      }
-    });
-
-    proc.on('error', (err) => resolve({ success: false, error: err.message }));
-  });
+  const args = [...options.playlistArgs(url), ...(await commonYtDlpArgs({ waitForPot: false })), url];
+  const result = await runYtDlp(args);
+  const items = options.parsePlaylistItems(result.stdout);
+  if (items.length === 0) return { success: false, error: messages.lastErrorLine(result.stderr) || `código ${result.code}` };
+  return { success: true, items };
 });
 
-// MP3 en la mejor calidad VBR (~220-260 kbps). La carátula se recorta a un
-// JPG cuadrado de 600 px porque muchas radios de carro no muestran PNG/WebP
-// ni imágenes grandes o apaisadas.
-const AUDIO_FORMAT_ARGS = [
-  '-x',
-  '--audio-format',
-  'mp3',
-  '--audio-quality',
-  '0',
-  '--ppa',
-  "ThumbnailsConvertor:-vf crop='min(iw\\,ih)':'min(iw\\,ih)',scale=600:600",
-];
-// Video: preferir H.264 + AAC (hasta 1080p), que reproduce cualquier equipo
-// (TV, radio con pantalla, celulares viejos). Sin esto yt-dlp elige lo de más
-// calidad, que hoy suele ser AV1 4K + Opus y muchos equipos no lo abren.
-// Si un video no tiene H.264, se usa lo mejor que haya.
-const VIDEO_FORMAT_ARGS = ['-f', 'bv*+ba/b', '-S', 'vcodec:h264,res,acodec:aac', '--merge-output-format', 'mp4'];
-// Título, artista, año y carátula dentro del archivo (lo que muestran la radio
-// o el celular). También guarda el link del video, que usamos para reconocer
-// si un archivo ya descargado es la misma canción.
-const METADATA_ARGS = ['--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg'];
+// --- Descargas ---
 
 const runningDownloads = new Map();
 // Descargas que el usuario pausó: si estaban entre un reintento y el
@@ -429,124 +357,56 @@ const pausedDownloads = new Set();
 // Máximo de descargas a la vez. Muchas peticiones simultáneas desde la misma
 // IP es justo lo que hace que YouTube bloquee; las demás esperan su turno.
 const MAX_CONCURRENT_DOWNLOADS = 2;
-let activeDownloadSlots = 0;
-const downloadSlotWaiters = []; // [{ id, resolve }]
-
-function acquireDownloadSlot(id) {
-  if (activeDownloadSlots < MAX_CONCURRENT_DOWNLOADS) {
-    activeDownloadSlots += 1;
-    return Promise.resolve(true);
-  }
-  return new Promise((resolve) => downloadSlotWaiters.push({ id, resolve }));
-}
-
-function releaseDownloadSlot() {
-  const next = downloadSlotWaiters.shift();
-  if (next) next.resolve(true); // el lugar pasa directo a la siguiente
-  else activeDownloadSlots -= 1;
-}
-
-function cancelWaitingDownload(id) {
-  const index = downloadSlotWaiters.findIndex((w) => w.id === id);
-  if (index === -1) return false;
-  const [waiter] = downloadSlotWaiters.splice(index, 1);
-  waiter.resolve(false);
-  return true;
-}
+const downloadSlots = createSlotPool(MAX_CONCURRENT_DOWNLOADS);
 
 function stopDownload(id) {
-  if (cancelWaitingDownload(id)) return true;
+  if (downloadSlots.cancel(id)) return true;
   pausedDownloads.add(id);
   const proc = runningDownloads.get(id);
   if (!proc) return false;
-  proc._markPaused();
+  proc._paused = true;
   killTree(proc);
   return true;
-}
-
-// Corre yt-dlp una vez con un cliente dado. Se registra en runningDownloads
-// para que "Pausar" pueda cortarlo.
-function runDownloadAttempt(event, id, args) {
-  return new Promise((resolve) => {
-    const proc = spawnTree(ytdlp.getPath(), args);
-    let lastLine = '';
-    let stderrBuffer = '';
-    let paused = false;
-    runningDownloads.set(id, proc);
-
-    proc.stdout.on('data', (data) => {
-      const text = data.toString();
-      lastLine = text.trim().split('\n').pop() || lastLine;
-      const percent = parseProgress(text);
-      event.sender.send('download-progress', { id, percent, line: lastLine });
-    });
-
-    proc.stderr.on('data', (data) => {
-      const text = data.toString();
-      stderrBuffer += text;
-      event.sender.send('download-progress', { id, percent: null, line: text.trim() });
-    });
-
-    proc.on('close', (code) => {
-      runningDownloads.delete(id);
-      resolve({ code, stderr: stderrBuffer, paused });
-    });
-
-    proc.on('error', (err) => {
-      runningDownloads.delete(id);
-      resolve({ code: null, stderr: err.message, paused, spawnError: true });
-    });
-
-    proc._markPaused = () => {
-      paused = true;
-    };
-  });
 }
 
 safeHandle('start-download', async (event, payload) => {
   const { id } = payload;
   pausedDownloads.delete(id);
-  if (activeDownloadSlots >= MAX_CONCURRENT_DOWNLOADS) {
+  if (downloadSlots.isFull()) {
     event.sender.send('download-progress', {
       id,
       percent: null,
       line: `En espera: ya hay ${MAX_CONCURRENT_DOWNLOADS} descargas en curso...`,
     });
   }
-  const gotSlot = await acquireDownloadSlot(id);
+  const gotSlot = await downloadSlots.acquire(id);
   if (!gotSlot) return { success: false, paused: true };
   try {
     return await runDownload(event, payload);
   } finally {
-    releaseDownloadSlot();
+    downloadSlots.release();
   }
 });
 
+// Una descarga completa: prueba los clientes de YouTube en orden hasta que
+// uno funcione, y al final mueve el archivo a la carpeta elegida.
 async function runDownload(event, { id, url, mode }) {
   const config = loadConfig();
-  const ytSession = session.fromPartition(YOUTUBE_PARTITION);
-  const cookiesPath = await exportYoutubeCookies(ytSession);
   // Se descarga a una carpeta temporal propia y al final se mueve a la carpeta
   // elegida (ver output-files.js: evita confundir canciones con el mismo título).
   const tempDir = outputFiles.tempDirFor(config.downloadDir, url);
   outputFiles.ensureTempRoot(config.downloadDir);
   fs.mkdirSync(tempDir, { recursive: true });
-  const outputTemplate = path.join(tempDir, '%(title)s.%(ext)s');
+  const formatArgs = options.downloadArgs({ mode, outputTemplate: path.join(tempDir, '%(title)s.%(ext)s') });
 
-  const baseArgs = [
-    ...(mode === 'audio' ? AUDIO_FORMAT_ARGS : VIDEO_FORMAT_ARGS),
-    ...METADATA_ARGS,
-    '--no-playlist',
-    '--cookies',
-    cookiesPath,
-    ...ffmpegLocationArgs(),
-    ...jsRuntimeArgs(),
-    '--newline',
-    '-o',
-    outputTemplate,
-  ];
+  const sendProgress = (data) => event.sender.send('download-progress', { id, ...data });
+  let lastLine = '';
+  const onStdout = (text) => {
+    lastLine = text.trim().split('\n').pop() || lastLine;
+    sendProgress({ percent: messages.parseProgress(text), line: lastLine });
+  };
+  const onStderr = (text) => sendProgress({ percent: null, line: text.trim() });
 
-  const potArgs = await potProvider.ytdlpArgs();
   const startingClient = youtubeClient.getCurrent();
   const clients = youtubeClient.attemptOrder();
   let result = null;
@@ -559,18 +419,18 @@ async function runDownload(event, { id, url, mode }) {
       break;
     }
     if (i > 0) {
-      event.sender.send('download-progress', {
-        id,
+      sendProgress({
         percent: null,
         line: `YouTube bloqueó el cliente anterior, reintentando con "${client.label}"...`,
         client: { id: client.id, label: client.label },
       });
     }
 
-    result = await runDownloadAttempt(event, id, [...baseArgs, ...potArgs, ...youtubeClient.extractorArgs(client), url]);
+    const args = [...formatArgs, ...(await commonYtDlpArgs({ client })), url];
+    result = await runYtDlp(args, { onStdout, onStderr, trackAs: id });
 
     if (result.paused || result.code === 0 || result.spawnError) break;
-    if (!RETRY_WITH_OTHER_CLIENT_PATTERN.test(result.stderr)) break;
+    if (!messages.shouldRetryWithOtherClient(result.stderr)) break;
   }
 
   const clientInfo = { id: client.id, label: client.label };
@@ -604,14 +464,14 @@ async function runDownload(event, { id, url, mode }) {
   // sesión iniciada igual bloquea: es un bloqueo temporal de la IP).
   let blockReason = null;
   let loggedIn = false;
-  if (LOGIN_REQUIRED_PATTERN.test(result.stderr)) {
+  if (messages.isLoginRequired(result.stderr)) {
     loggedIn = await hasYoutubeSession();
     blockReason = loggedIn ? 'blocked' : 'not-logged-in';
   }
   return {
     success: false,
     code: result.code,
-    error: friendlyDownloadError(result.stderr, { loggedIn }),
+    error: messages.friendlyDownloadError(result.stderr, { loggedIn }),
     blockReason,
     client: clientInfo,
   };
