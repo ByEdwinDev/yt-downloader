@@ -162,7 +162,23 @@ ipcMain.handle('check-ytdlp-update', async () => {
   return ytdlp.getInfo();
 });
 
+// Una sola copia de la app: dos a la vez levantarían dos servidores de PO
+// Token, compartirían el archivo de cookies y se pisarían al actualizar yt-dlp.
+// Si se abre otra vez, se trae al frente la ventana que ya estaba abierta.
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+}
+
 app.whenReady().then(() => {
+  if (!gotSingleInstanceLock) return;
   Menu.setApplicationMenu(null);
   try {
     updateHistory.recordAppVersion(app.getVersion());
