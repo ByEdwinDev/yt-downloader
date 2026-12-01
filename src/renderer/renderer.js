@@ -537,8 +537,10 @@ const btnUpdateModalClose = document.getElementById('btn-update-modal-close');
 
 let updateModalTimer = null;
 
-function showUpdateModal({ title, text, percent = null, progress = true, closable = false, state = 'busy' }) {
+// closable: muestra "Cerrar". background: muestra "Seguir en segundo plano".
+function showUpdateModal({ title, text, percent = null, progress = true, closable = false, background = false, state = 'busy' }) {
   clearTimeout(updateModalTimer);
+  if (updateDismissed) return;
   updateModalOverlay.classList.remove('hidden');
   updateModalIcon.dataset.state = state;
   updateModalTitle.textContent = title;
@@ -546,7 +548,9 @@ function showUpdateModal({ title, text, percent = null, progress = true, closabl
   updateModalProgress.classList.toggle('hidden', !progress);
   updateModalProgress.classList.toggle('indeterminate', progress && percent === null);
   updateModalFill.style.width = percent === null ? '' : `${percent}%`;
-  updateModalActions.classList.toggle('hidden', !closable);
+  updateModalActions.classList.toggle('hidden', !closable && !background);
+  btnUpdateModalClose.classList.toggle('hidden', !closable);
+  btnUpdateModalBackground.classList.toggle('hidden', !background);
 }
 
 function hideUpdateModal() {
@@ -555,6 +559,15 @@ function hideUpdateModal() {
 }
 
 btnUpdateModalClose.addEventListener('click', hideUpdateModal);
+
+// Si el usuario elige seguir en segundo plano, no volvemos a mostrar el modal
+// en esta actualización: el resultado se ve en la barra de abajo y en Info.
+const btnUpdateModalBackground = document.getElementById('btn-update-modal-background');
+let updateDismissed = false;
+btnUpdateModalBackground.addEventListener('click', () => {
+  hideUpdateModal();
+  updateDismissed = true;
+});
 
 // El modal solo aparece cuando realmente se descarga algo; la consulta de
 // versión es rápida y no hace falta interrumpir al usuario por eso.
@@ -568,9 +581,10 @@ window.api.onYtDlpUpdateStatus((status) => {
       title: 'Actualizando yt-dlp',
       text: `Descargando la versión ${status.version}${pct !== null ? ` (${pct}%)` : ''}...`,
       percent: pct,
+      background: true,
     });
   } else if (status.state === 'verifying') {
-    showUpdateModal({ title: 'Actualizando yt-dlp', text: 'Verificando la descarga...', percent: 100 });
+    showUpdateModal({ title: 'Actualizando yt-dlp', text: 'Verificando la descarga...', percent: 100, background: true });
   } else if (status.state === 'updated') {
     updateModalShown = false;
     showUpdateModal({
@@ -580,6 +594,7 @@ window.api.onYtDlpUpdateStatus((status) => {
       state: 'done',
     });
     updateModalTimer = setTimeout(hideUpdateModal, 2500);
+    updateDismissed = false; // la próxima actualización vuelve a mostrarse
   } else if (status.state === 'error' && updateModalShown) {
     updateModalShown = false;
     showUpdateModal({
@@ -590,6 +605,7 @@ window.api.onYtDlpUpdateStatus((status) => {
       state: 'error',
     });
   }
+  if (status.state === 'error' || status.state === 'up-to-date') updateDismissed = false;
 
   refreshEngineStatus();
   if (!infoModalOverlay.classList.contains('hidden')) refreshInfoModal();
