@@ -10,13 +10,16 @@ const { execSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const platform = process.argv[2] || (process.platform === 'win32' ? 'win' : 'linux');
 
-if (!['win', 'linux'].includes(platform)) {
+// Versiones fijas (ver scripts/binaries.json). Así un build no cambia ni se
+// rompe solo porque alguna herramienta sacó una versión nueva.
+const VERSIONS = JSON.parse(fs.readFileSync(path.join(__dirname, 'binaries.json'), 'utf-8'));
+
+if (platform !== '--check-updates' && !['win', 'linux'].includes(platform)) {
   console.error(`Plataforma no soportada: "${platform}" (usar "win" o "linux")`);
   process.exit(1);
 }
 
 const outDir = path.join(ROOT, 'resources', 'bin', platform);
-fs.mkdirSync(outDir, { recursive: true });
 
 function download(url, destPath, redirectsLeft = 5) {
   return new Promise((resolve, reject) => {
@@ -69,8 +72,8 @@ function fetchJson(url, redirectsLeft = 5) {
 }
 
 async function fetchYtDlp() {
-  console.log('Buscando última versión de yt-dlp...');
-  const release = await fetchJson('https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest');
+  console.log(`Buscando yt-dlp ${VERSIONS['yt-dlp']}...`);
+  const release = await fetchJson(`https://api.github.com/repos/yt-dlp/yt-dlp/releases/tags/${VERSIONS['yt-dlp']}`);
   // En Linux, yt-dlp_linux es el ejecutable independiente (no necesita Python
   // instalado). Se guarda como "yt-dlp" para que la app lo encuentre igual.
   const assetName = platform === 'win' ? 'yt-dlp.exe' : 'yt-dlp_linux';
@@ -85,10 +88,16 @@ async function fetchYtDlp() {
 }
 
 async function fetchFfmpeg() {
-  console.log('Buscando build estático de ffmpeg (BtbN/FFmpeg-Builds)...');
+  // BtbN solo publica builds "rolling" (borra los viejos), así que fijamos la
+  // línea estable (por ejemplo n9.1): recibe solo parches de esa versión.
+  const line = VERSIONS.ffmpeg;
+  console.log(`Buscando build estático de ffmpeg ${line} (BtbN/FFmpeg-Builds)...`);
   const release = await fetchJson('https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest');
+  const lineNumber = line.replace(/^n/, '');
   const assetName =
-    platform === 'win' ? 'ffmpeg-master-latest-win64-gpl.zip' : 'ffmpeg-master-latest-linux64-gpl.tar.xz';
+    platform === 'win'
+      ? `ffmpeg-${line}-latest-win64-gpl-${lineNumber}.zip`
+      : `ffmpeg-${line}-latest-linux64-gpl-${lineNumber}.tar.xz`;
   const asset = release.assets.find((a) => a.name === assetName);
   if (!asset) throw new Error(`No se encontró el asset "${assetName}" en el release de ffmpeg`);
 
@@ -122,8 +131,8 @@ async function fetchFfmpeg() {
 }
 
 async function fetchDeno() {
-  console.log('Buscando última versión de Deno (runtime de JS que necesita yt-dlp)...');
-  const release = await fetchJson('https://api.github.com/repos/denoland/deno/releases/latest');
+  console.log(`Buscando Deno ${VERSIONS.deno} (runtime de JS que necesita yt-dlp)...`);
+  const release = await fetchJson(`https://api.github.com/repos/denoland/deno/releases/tags/${VERSIONS.deno}`);
   const assetName = platform === 'win' ? 'deno-x86_64-pc-windows-msvc.zip' : 'deno-x86_64-unknown-linux-gnu.zip';
   const asset = release.assets.find((a) => a.name === assetName);
   if (!asset) throw new Error(`No se encontró el asset "${assetName}" en el release de Deno`);
@@ -152,9 +161,9 @@ async function fetchDeno() {
 // bundleamos; acá solo dejamos su código con las dependencias de producción.
 // Plugin y servidor tienen que ser de la misma versión.
 async function fetchPotProvider() {
-  console.log('Buscando última versión del proveedor de PO Token (bgutil)...');
+  console.log(`Buscando proveedor de PO Token (bgutil) ${VERSIONS['bgutil-ytdlp-pot-provider']}...`);
   const repo = 'Brainicism/bgutil-ytdlp-pot-provider';
-  const release = await fetchJson(`https://api.github.com/repos/${repo}/releases/latest`);
+  const release = await fetchJson(`https://api.github.com/repos/${repo}/releases/tags/${VERSIONS['bgutil-ytdlp-pot-provider']}`);
   const tag = release.tag_name;
   const pluginAsset = release.assets.find((a) => a.name === 'bgutil-ytdlp-pot-provider.zip');
   if (!pluginAsset) throw new Error('No se encontró el plugin en el release de bgutil-ytdlp-pot-provider');
@@ -193,7 +202,37 @@ async function fetchPotProvider() {
   console.log(`  -> ${potDir}`);
 }
 
+// Compara las versiones fijas con las últimas publicadas, sin descargar nada.
+async function checkUpdates() {
+  const latestTag = async (repo) => (await fetchJson(`https://api.github.com/repos/${repo}/releases/latest`)).tag_name;
+  const ffmpegRelease = await fetchJson('https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest');
+  const ffmpegLines = [...new Set(ffmpegRelease.assets.map((a) => (a.name.match(/^ffmpeg-(n\d+\.\d+)-latest/) || [])[1]).filter(Boolean))];
+  const newestFfmpeg = ffmpegLines.sort((a, b) => parseFloat(b.slice(1)) - parseFloat(a.slice(1)))[0];
+
+  const rows = [
+    ['yt-dlp', VERSIONS['yt-dlp'], await latestTag('yt-dlp/yt-dlp')],
+    ['deno', VERSIONS.deno, await latestTag('denoland/deno')],
+    ['ffmpeg', VERSIONS.ffmpeg, newestFfmpeg],
+    ['bgutil-ytdlp-pot-provider', VERSIONS['bgutil-ytdlp-pot-provider'], await latestTag('Brainicism/bgutil-ytdlp-pot-provider')],
+  ];
+  for (const [name, pinned, latest] of rows) {
+    const mark = pinned === latest ? 'al día' : `hay una nueva: ${latest}`;
+    console.log(`${name.padEnd(27)} ${String(pinned).padEnd(12)} ${mark}`);
+  }
+  console.log('\nPara actualizar: cambiar la versión en scripts/binaries.json, compilar y probar.');
+}
+
 (async () => {
+  if (platform === '--check-updates') {
+    try {
+      await checkUpdates();
+    } catch (err) {
+      console.error('Error consultando versiones:', err.message);
+      process.exit(1);
+    }
+    return;
+  }
+  fs.mkdirSync(outDir, { recursive: true });
   try {
     await fetchYtDlp();
     await fetchFfmpeg();

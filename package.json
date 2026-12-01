@@ -17,7 +17,8 @@
     "predist:linux": "pnpm run fetch-bin:linux",
     "predist:win": "pnpm run fetch-bin:win",
     "dist:linux": "electron-builder --linux --publish never",
-    "dist:win": "electron-builder --win --publish never"
+    "dist:win": "electron-builder --win --publish never",
+    "bin:check-updates": "node scripts/fetch-binaries.js --check-updates"
   },
   "devDependencies": {
     "electron": "^33.0.0",

@@ -1,0 +1,7 @@
+{
+  "_comment": "Versiones fijas de las herramientas que se empaquetan con la app. Para ver si hay nuevas: pnpm run bin:check-updates. Cambiarlas a mano, probar y hacer commit.",
+  "yt-dlp": "2026.11.23",
+  "deno": "v2.9.8",
+  "ffmpeg": "n9.1",
+  "bgutil-ytdlp-pot-provider": "2.0.2"
+}
