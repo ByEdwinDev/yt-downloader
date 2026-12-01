@@ -145,6 +145,7 @@ function statusLabel(item) {
 function renderQueueItem(item) {
   const el = document.createElement('div');
   el.className = `queue-item status-${item.status}`;
+  el.dataset.id = item.id;
 
   const thumb = document.createElement('img');
   thumb.className = 'queue-item-thumb';
@@ -377,7 +378,7 @@ function waitBeforeNext(id, seconds) {
       if (!current) return finish(false);
       if (remaining <= 0) return finish(true);
       current.waitSeconds = remaining;
-      renderQueue();
+      updateItemProgress(current);
     }, 1000);
   });
 }
@@ -420,13 +421,23 @@ async function downloadAll() {
   }
 }
 
+// Actualiza solo la barra y el texto de una canción, sin redibujar la lista.
+// Redibujar todo varias veces por segundo cerraba los menús desplegables
+// (formato Audio/Video) que el usuario tuviera abiertos en otras canciones.
+function updateItemProgress(item) {
+  const el = queueList.querySelector(`.queue-item[data-id="${item.id}"]`);
+  if (!el) return renderQueue();
+  el.querySelector('.queue-item-progress-fill').style.width = `${item.percent || 0}%`;
+  el.querySelector('.queue-item-status-text').textContent = statusLabel(item);
+}
+
 window.api.onDownloadProgress(({ id, percent, line, client }) => {
   const item = findItem(id);
   if (!item) return;
   if (client) item.client = client;
   if (percent !== null && percent !== undefined) item.percent = percent;
   if (line) item.line = line;
-  renderQueue();
+  updateItemProgress(item);
 });
 
 // --- Toolbar ---
