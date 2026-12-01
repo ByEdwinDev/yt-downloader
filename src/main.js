@@ -411,7 +411,11 @@ const AUDIO_FORMAT_ARGS = [
   '--ppa',
   "ThumbnailsConvertor:-vf crop='min(iw\\,ih)':'min(iw\\,ih)',scale=600:600",
 ];
-const VIDEO_FORMAT_ARGS = ['-f', 'bestvideo+bestaudio/best', '--merge-output-format', 'mp4'];
+// Video: preferir H.264 + AAC (hasta 1080p), que reproduce cualquier equipo
+// (TV, radio con pantalla, celulares viejos). Sin esto yt-dlp elige lo de más
+// calidad, que hoy suele ser AV1 4K + Opus y muchos equipos no lo abren.
+// Si un video no tiene H.264, se usa lo mejor que haya.
+const VIDEO_FORMAT_ARGS = ['-f', 'bv*+ba/b', '-S', 'vcodec:h264,res,acodec:aac', '--merge-output-format', 'mp4'];
 // Título, artista, año y carátula dentro del archivo (lo que muestran la radio
 // o el celular). También guarda el link del video, que usamos para reconocer
 // si un archivo ya descargado es la misma canción.
