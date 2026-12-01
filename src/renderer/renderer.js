@@ -347,8 +347,10 @@ btnLoginDismiss.addEventListener('click', hideLoginModal);
 function pauseAll() {
   batchPaused = true;
   if (batchWaiting) batchWaiting.cancel();
-  const current = queue.find((i) => i.status === 'downloading');
-  if (current) window.api.pauseDownload(current.id);
+  // Pueden ser varias a la vez (o esperando turno): se pausan todas.
+  for (const item of queue.filter((i) => i.status === 'downloading')) {
+    window.api.pauseDownload(item.id);
+  }
 }
 
 // Espera mostrando una cuenta regresiva en la canción que sigue.

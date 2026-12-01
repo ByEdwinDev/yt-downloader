@@ -404,7 +404,36 @@ const runningDownloads = new Map();
 // siguiente, no hay proceso que cortar, así que el bucle lo revisa acá.
 const pausedDownloads = new Set();
 
+// Máximo de descargas a la vez. Muchas peticiones simultáneas desde la misma
+// IP es justo lo que hace que YouTube bloquee; las demás esperan su turno.
+const MAX_CONCURRENT_DOWNLOADS = 2;
+let activeDownloadSlots = 0;
+const downloadSlotWaiters = []; // [{ id, resolve }]
+
+function acquireDownloadSlot(id) {
+  if (activeDownloadSlots < MAX_CONCURRENT_DOWNLOADS) {
+    activeDownloadSlots += 1;
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => downloadSlotWaiters.push({ id, resolve }));
+}
+
+function releaseDownloadSlot() {
+  const next = downloadSlotWaiters.shift();
+  if (next) next.resolve(true); // el lugar pasa directo a la siguiente
+  else activeDownloadSlots -= 1;
+}
+
+function cancelWaitingDownload(id) {
+  const index = downloadSlotWaiters.findIndex((w) => w.id === id);
+  if (index === -1) return false;
+  const [waiter] = downloadSlotWaiters.splice(index, 1);
+  waiter.resolve(false);
+  return true;
+}
+
 function stopDownload(id) {
+  if (cancelWaitingDownload(id)) return true;
   pausedDownloads.add(id);
   const proc = runningDownloads.get(id);
   if (!proc) return false;
@@ -452,8 +481,26 @@ function runDownloadAttempt(event, id, args) {
   });
 }
 
-safeHandle('start-download', async (event, { id, url, mode }) => {
+safeHandle('start-download', async (event, payload) => {
+  const { id } = payload;
   pausedDownloads.delete(id);
+  if (activeDownloadSlots >= MAX_CONCURRENT_DOWNLOADS) {
+    event.sender.send('download-progress', {
+      id,
+      percent: null,
+      line: `En espera: ya hay ${MAX_CONCURRENT_DOWNLOADS} descargas en curso...`,
+    });
+  }
+  const gotSlot = await acquireDownloadSlot(id);
+  if (!gotSlot) return { success: false, paused: true };
+  try {
+    return await runDownload(event, payload);
+  } finally {
+    releaseDownloadSlot();
+  }
+});
+
+async function runDownload(event, { id, url, mode }) {
   const config = loadConfig();
   const ytSession = session.fromPartition(YOUTUBE_PARTITION);
   const cookiesPath = await exportYoutubeCookies(ytSession);
@@ -537,7 +584,7 @@ safeHandle('start-download', async (event, { id, url, mode }) => {
     needsLogin: LOGIN_REQUIRED_PATTERN.test(result.stderr),
     client: clientInfo,
   };
-});
+}
 
 ipcMain.handle('pause-download', (event, { id }) => {
   return { success: stopDownload(id) };
