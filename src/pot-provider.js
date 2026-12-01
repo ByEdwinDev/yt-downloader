@@ -9,6 +9,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
+const { pathToFileURL } = require('url');
 
 const STARTUP_TIMEOUT_MS = 40000;
 const MAX_RESTARTS = 3;
@@ -27,7 +28,34 @@ function init({ bundledBinDir, exeSuffix, userDataDir }) {
     potDir: path.join(bundledBinDir, 'pot-provider'),
     denoPath: path.join(bundledBinDir, 'deno' + exeSuffix),
     cacheDir: path.join(userDataDir, 'deno-cache'),
+    launcherPath: path.join(userDataDir, 'pot-provider-launcher.mjs'),
   };
+}
+
+// Lanzador que arranca el servidor y lo apaga cuando la app desaparece.
+// La app le deja abierta la entrada estándar; si la app se cierra de golpe
+// (se cuelga, la matan, se apaga la PC), el sistema cierra esa entrada y el
+// servidor se apaga solo en vez de quedar huérfano ocupando memoria.
+// Se escribe en userData porque Deno no puede leer dentro del app.asar.
+function writeLauncher() {
+  const mainUrl = pathToFileURL(path.join(serverDir(), 'src', 'main.ts')).href;
+  const code = `// Generado por YT Audio Desktop: no editar.
+const reader = Deno.stdin.readable.getReader();
+(async () => {
+  try {
+    while (!(await reader.read()).done) {}
+  } catch {}
+  Deno.exit(0);
+})();
+await import(${JSON.stringify(mainUrl)});
+`;
+  let current = null;
+  try {
+    current = fs.readFileSync(opts.launcherPath, 'utf-8');
+  } catch {
+    // todavía no existe
+  }
+  if (current !== code) fs.writeFileSync(opts.launcherPath, code);
 }
 
 function serverDir() {
@@ -64,6 +92,7 @@ function isInstalled() {
   return (
     fs.existsSync(opts.denoPath) &&
     fs.existsSync(path.join(serverDir(), 'src', 'main.ts')) &&
+    fs.existsSync(path.join(serverDir(), 'deno.json')) &&
     fs.existsSync(path.join(serverDir(), 'node_modules')) &&
     fs.existsSync(pluginsDir())
   );
@@ -105,6 +134,7 @@ async function doStart() {
   setStatus({ state: 'starting' });
   port = await findFreePort();
   fs.mkdirSync(opts.cacheDir, { recursive: true });
+  writeLauncher();
 
   // Permisos mínimos: red (Google y escuchar en localhost), variables de
   // entorno, info del sistema y leer solo su propia carpeta.
@@ -115,7 +145,11 @@ async function doStart() {
     '--allow-sys',
     `--allow-read=${serverDir()}`,
     '--no-prompt',
-    path.join(serverDir(), 'src', 'main.ts'),
+    // El lanzador está en userData, así que hay que indicarle a Deno dónde
+    // está la configuración del servidor para que encuentre sus dependencias.
+    '--config',
+    path.join(serverDir(), 'deno.json'),
+    opts.launcherPath,
     '--port',
     String(port),
     '--host',
@@ -126,6 +160,7 @@ async function doStart() {
     cwd: serverDir(),
     env: { ...process.env, DENO_DIR: opts.cacheDir, DENO_NO_UPDATE_CHECK: '1', NO_COLOR: '1' },
     windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'], // stdin queda abierta: ver writeLauncher()
   });
   proc = child;
 
