@@ -101,6 +101,7 @@ function findItem(id) {
 }
 
 function renderQueue() {
+  saveQueueSoon();
   queueCount.textContent = `${queue.length} video${queue.length === 1 ? '' : 's'}`;
   const anyDownloading = queue.some((i) => i.status === 'downloading') || batchWaiting !== null;
   const anyPaused = queue.some((i) => i.status === 'paused');
@@ -171,6 +172,7 @@ function renderQueueItem(item) {
   modeSelect.disabled = item.status === 'downloading' || item.status === 'done';
   modeSelect.addEventListener('change', () => {
     item.mode = modeSelect.value;
+    saveQueueSoon();
   });
 
   const downloadBtnLabel = { done: 'Volver a descargar', paused: 'Continuar', downloading: 'Descargando...' }[item.status] || 'Descargar';
@@ -217,7 +219,7 @@ function addToQueue(url, presetTitle, presetThumbnail) {
   const item = {
     id: nextId++,
     url,
-    title: presetTitle || 'Cargando información...',
+    title: presetTitle || LOADING_TITLE,
     thumbnail: presetThumbnail || null,
     mode: globalModeSelect.value,
     status: 'pending',
@@ -229,7 +231,13 @@ function addToQueue(url, presetTitle, presetThumbnail) {
   renderQueue();
 
   if (presetTitle && presetThumbnail) return; // ya tenemos todo lo necesario (ej: agregado desde una lista)
+  loadVideoInfo(item);
+}
 
+const LOADING_TITLE = 'Cargando información...';
+
+function loadVideoInfo(item) {
+  const { url } = item;
   window.api
     .getVideoInfo(url)
     .catch((err) => ({ success: false, error: err.message }))
@@ -239,13 +247,64 @@ function addToQueue(url, presetTitle, presetThumbnail) {
       if (info.success) {
         current.title = info.title || current.title;
         current.thumbnail = info.thumbnail || null;
-      } else if (current.title === 'Cargando información...') {
+      } else if (current.title === LOADING_TITLE) {
         // Sin título no se puede mostrar otra cosa, pero la descarga puede funcionar igual.
         current.title = `${url} (no se pudo leer el título)`;
       }
       renderQueue();
     });
 }
+
+// --- Guardar la cola entre sesiones ---
+// La cola se guarda en el almacenamiento local de la ventana cada vez que
+// cambia, y se restaura al abrir la app.
+
+const QUEUE_STORAGE_KEY = 'yt-audio-desktop:queue:v1';
+const PERSISTED_FIELDS = ['id', 'url', 'title', 'thumbnail', 'mode', 'status', 'percent', 'error', 'client', 'files', 'blockReason'];
+let saveQueueTimer = null;
+
+function saveQueueNow() {
+  clearTimeout(saveQueueTimer);
+  try {
+    const data = queue.map((item) => Object.fromEntries(PERSISTED_FIELDS.map((f) => [f, item[f] ?? null])));
+    localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(data));
+  } catch (err) {
+    console.error('No se pudo guardar la cola:', err);
+  }
+}
+
+function saveQueueSoon() {
+  clearTimeout(saveQueueTimer);
+  saveQueueTimer = setTimeout(saveQueueNow, 300);
+}
+
+function restoreQueue() {
+  let saved;
+  try {
+    saved = JSON.parse(localStorage.getItem(QUEUE_STORAGE_KEY) || '[]');
+  } catch {
+    return;
+  }
+  if (!Array.isArray(saved)) return;
+  queue = saved
+    .filter((item) => item && typeof item.url === 'string' && isValidYoutubeUrl(item.url))
+    .map((item) => ({
+      ...item,
+      // Lo que estaba descargando cuando se cerró la app queda pausado: sus
+      // archivos parciales se conservan y se puede continuar desde ahí.
+      status: item.status === 'downloading' ? 'paused' : item.status || 'pending',
+      mode: item.mode === 'video' ? 'video' : 'audio',
+      percent: item.percent || 0,
+      line: '',
+      waitSeconds: 0,
+    }));
+  nextId = queue.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1;
+  for (const item of queue) {
+    if (item.title === LOADING_TITLE) loadVideoInfo(item);
+  }
+}
+
+window.addEventListener('beforeunload', saveQueueNow);
 
 function describePlaylistId(listId) {
   if (!listId) return 'esta lista';
@@ -522,6 +581,7 @@ btnPauseAll.addEventListener('click', () => {
 });
 btnClearList.addEventListener('click', clearQueue);
 
+restoreQueue();
 renderQueue();
 
 // --- Actualización de yt-dlp ---
