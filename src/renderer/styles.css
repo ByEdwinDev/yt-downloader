@@ -543,3 +543,40 @@ html, body {
 .info-history-empty {
   color: #666;
 }
+
+/* Barra fija con versión de yt-dlp y cliente */
+
+#engine-status {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: none;
+  border-top: 1px solid #333;
+  background: #141414;
+  color: #888;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+#engine-status:hover {
+  background: #1c1c1c;
+  color: #aaa;
+}
+
+#engine-status strong {
+  color: #ddd;
+  font-weight: 600;
+}
+
+.info-history-reason {
+  display: block;
+  color: #888;
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+#info-history li.history-client .info-history-date + span {
+  color: #f5c451;
+}

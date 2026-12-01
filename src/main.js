@@ -6,6 +6,7 @@ const { spawn } = require('child_process');
 const { exportYoutubeCookies } = require('./cookies');
 const ytdlp = require('./ytdlp-updater');
 const updateHistory = require('./update-history');
+const youtubeClient = require('./youtube-client');
 
 const YOUTUBE_PARTITION = 'persist:youtube-session';
 const configPath = path.join(app.getPath('userData'), 'config.json');
@@ -21,10 +22,7 @@ function bundledBinDir() {
 
 updateHistory.init(app.getPath('userData'));
 ytdlp.init({ userDataDir: app.getPath('userData'), bundledBinDir: bundledBinDir(), exeSuffix: EXE_SUFFIX });
-
-// Cliente de YouTube que usa yt-dlp para pedir los videos. Por ahora el que
-// elige yt-dlp por defecto; el reintento con otros clientes lo actualiza.
-let youtubeClient = { id: 'default', label: 'Predeterminado de yt-dlp' };
+youtubeClient.init(app.getPath('userData'));
 
 function loadConfig() {
   try {
@@ -90,14 +88,25 @@ autoUpdater.on('error', (err) => {
   console.error('[autoUpdater]', err.message);
 });
 
+function sendToRenderer(channel, data) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, data);
+}
+
 ytdlp.onStatus((status) => {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ytdlp-update-status', status);
+  sendToRenderer('ytdlp-update-status', status);
+  // Una versión nueva de yt-dlp suele arreglar el cliente predeterminado,
+  // así que volvemos a él en vez de quedarnos con un cliente alternativo.
+  if (status.state === 'updated') {
+    youtubeClient.setCurrent('default', `yt-dlp se actualizó a ${status.version}`);
+  }
 });
+
+youtubeClient.onChange((client) => sendToRenderer('youtube-client-changed', client));
 
 ipcMain.handle('get-system-info', () => ({
   appVersion: app.getVersion(),
   ytDlp: ytdlp.getInfo(),
-  youtubeClient,
+  youtubeClient: youtubeClient.getCurrent(),
   history: updateHistory.getEntries(),
 }));
 
@@ -163,6 +172,12 @@ function jsRuntimeArgs() {
 
 const LOGIN_REQUIRED_PATTERN = /sign in to confirm|not a bot|http error 403|403: forbidden/i;
 
+// Errores típicos de cuando YouTube bloquea o rompe un cliente en particular:
+// vale la pena reintentar con otro. Los demás (privado, no existe, sin
+// internet...) fallarían igual con cualquier cliente.
+const RETRY_WITH_OTHER_CLIENT_PATTERN =
+  /sign in to confirm|not a bot|http error 403|403: forbidden|http error 400|precondition check failed|requested format is not available|only images are available|no video formats found|page needs to be reloaded|nsig|signature extraction|po token|failed to extract any player response/i;
+
 function friendlyDownloadError(rawStderr) {
   const lines = rawStderr.split('\n').map((l) => l.trim()).filter(Boolean);
   const errorLine = [...lines].reverse().find((l) => l.startsWith('ERROR:')) || lines[lines.length - 1] || '';
@@ -190,7 +205,7 @@ ipcMain.handle('get-video-info', async (event, { url }) => {
   const cookiesPath = await exportYoutubeCookies(ytSession);
   const ytDlpPath = ytdlp.getPath();
 
-  const args = ['-j', '--no-playlist', '--cookies', cookiesPath, ...jsRuntimeArgs(), url];
+  const args = ['-j', '--no-playlist', '--cookies', cookiesPath, ...jsRuntimeArgs(), ...youtubeClient.extractorArgs(youtubeClient.getCurrent()), url];
 
   return new Promise((resolve) => {
     const proc = spawn(ytDlpPath, args);
@@ -230,7 +245,7 @@ ipcMain.handle('get-playlist-info', async (event, { url }) => {
   const ytDlpPath = ytdlp.getPath();
 
   const isMix = /[?&]list=RD/i.test(url);
-  const args = ['--flat-playlist', '-j', '--cookies', cookiesPath, ...jsRuntimeArgs()];
+  const args = ['--flat-playlist', '-j', '--cookies', cookiesPath, ...jsRuntimeArgs(), ...youtubeClient.extractorArgs(youtubeClient.getCurrent())];
   if (isMix) args.push('--playlist-items', `1-${MIX_ITEM_CAP}`);
   args.push(url);
 
@@ -272,21 +287,11 @@ ipcMain.handle('get-playlist-info', async (event, { url }) => {
 
 const runningDownloads = new Map();
 
-ipcMain.handle('start-download', async (event, { id, url, mode }) => {
-  const config = loadConfig();
-  const ytSession = session.fromPartition(YOUTUBE_PARTITION);
-  const cookiesPath = await exportYoutubeCookies(ytSession);
-
-  const outputTemplate = path.join(config.downloadDir, '%(title)s.%(ext)s');
-  const ytDlpPath = ytdlp.getPath();
-
-  const args =
-    mode === 'audio'
-      ? ['-x', '--audio-format', 'mp3', '--no-playlist', '--cookies', cookiesPath, ...ffmpegLocationArgs(), ...jsRuntimeArgs(), '--newline', '-o', outputTemplate, url]
-      : ['-f', 'bestvideo+bestaudio/best', '--merge-output-format', 'mp4', '--no-playlist', '--cookies', cookiesPath, ...ffmpegLocationArgs(), ...jsRuntimeArgs(), '--newline', '-o', outputTemplate, url];
-
+// Corre yt-dlp una vez con un cliente dado. Se registra en runningDownloads
+// para que "Pausar" pueda cortarlo.
+function runDownloadAttempt(event, id, args) {
   return new Promise((resolve) => {
-    const proc = spawn(ytDlpPath, args);
+    const proc = spawn(ytdlp.getPath(), args);
     let lastLine = '';
     let stderrBuffer = '';
     let paused = false;
@@ -307,29 +312,73 @@ ipcMain.handle('start-download', async (event, { id, url, mode }) => {
 
     proc.on('close', (code) => {
       runningDownloads.delete(id);
-      if (paused) {
-        resolve({ success: false, paused: true });
-      } else if (code === 0) {
-        resolve({ success: true, code });
-      } else {
-        resolve({
-          success: false,
-          code,
-          error: friendlyDownloadError(stderrBuffer),
-          needsLogin: LOGIN_REQUIRED_PATTERN.test(stderrBuffer),
-        });
-      }
+      resolve({ code, stderr: stderrBuffer, paused });
     });
 
     proc.on('error', (err) => {
       runningDownloads.delete(id);
-      resolve({ success: false, error: err.message });
+      resolve({ code: null, stderr: err.message, paused, spawnError: true });
     });
 
     proc._markPaused = () => {
       paused = true;
     };
   });
+}
+
+ipcMain.handle('start-download', async (event, { id, url, mode }) => {
+  const config = loadConfig();
+  const ytSession = session.fromPartition(YOUTUBE_PARTITION);
+  const cookiesPath = await exportYoutubeCookies(ytSession);
+  const outputTemplate = path.join(config.downloadDir, '%(title)s.%(ext)s');
+
+  const baseArgs =
+    mode === 'audio'
+      ? ['-x', '--audio-format', 'mp3', '--no-playlist', '--cookies', cookiesPath, ...ffmpegLocationArgs(), ...jsRuntimeArgs(), '--newline', '-o', outputTemplate]
+      : ['-f', 'bestvideo+bestaudio/best', '--merge-output-format', 'mp4', '--no-playlist', '--cookies', cookiesPath, ...ffmpegLocationArgs(), ...jsRuntimeArgs(), '--newline', '-o', outputTemplate];
+
+  const startingClient = youtubeClient.getCurrent();
+  const clients = youtubeClient.attemptOrder();
+  let result = null;
+  let client = null;
+
+  for (let i = 0; i < clients.length; i++) {
+    client = clients[i];
+    if (i > 0) {
+      event.sender.send('download-progress', {
+        id,
+        percent: null,
+        line: `YouTube bloqueó el cliente anterior, reintentando con "${client.label}"...`,
+        client: { id: client.id, label: client.label },
+      });
+    }
+
+    result = await runDownloadAttempt(event, id, [...baseArgs, ...youtubeClient.extractorArgs(client), url]);
+
+    if (result.paused || result.code === 0 || result.spawnError) break;
+    if (!RETRY_WITH_OTHER_CLIENT_PATTERN.test(result.stderr)) break;
+  }
+
+  const clientInfo = { id: client.id, label: client.label };
+
+  if (result.paused) return { success: false, paused: true, client: clientInfo };
+
+  if (result.code === 0) {
+    if (client.id !== startingClient.id) {
+      youtubeClient.setCurrent(client.id, `"${startingClient.label}" fue bloqueado por YouTube y "${client.label}" funcionó`);
+    }
+    return { success: true, code: 0, client: clientInfo };
+  }
+
+  if (result.spawnError) return { success: false, error: result.stderr, client: clientInfo };
+
+  return {
+    success: false,
+    code: result.code,
+    error: friendlyDownloadError(result.stderr),
+    needsLogin: LOGIN_REQUIRED_PATTERN.test(result.stderr),
+    client: clientInfo,
+  };
 });
 
 ipcMain.handle('pause-download', (event, { id }) => {

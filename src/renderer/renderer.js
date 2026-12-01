@@ -124,7 +124,7 @@ function statusLabel(item) {
   if (item.status === 'pending') return 'Pendiente';
   if (item.status === 'downloading') return item.line || 'Descargando...';
   if (item.status === 'paused') return 'Pausado';
-  if (item.status === 'done') return 'Completado';
+  if (item.status === 'done') return item.client ? `Completado · cliente: ${item.client.label}` : 'Completado';
   if (item.status === 'error') return `Error: ${item.error || ''}`;
   return '';
 }
@@ -286,6 +286,8 @@ async function downloadItem(id) {
   const current = findItem(id);
   if (!current) return;
 
+  if (result.client) current.client = result.client;
+
   if (result.success) {
     current.status = 'done';
     current.percent = 100;
@@ -331,9 +333,10 @@ async function downloadAll() {
   }
 }
 
-window.api.onDownloadProgress(({ id, percent, line }) => {
+window.api.onDownloadProgress(({ id, percent, line, client }) => {
   const item = findItem(id);
   if (!item) return;
+  if (client) item.client = client;
   if (percent !== null && percent !== undefined) item.percent = percent;
   if (line) item.line = line;
   renderQueue();
@@ -453,6 +456,12 @@ window.api.onYtDlpUpdateStatus((status) => {
     });
   }
 
+  refreshEngineStatus();
+  if (!infoModalOverlay.classList.contains('hidden')) refreshInfoModal();
+});
+
+window.api.onYoutubeClientChanged(() => {
+  refreshEngineStatus();
   if (!infoModalOverlay.classList.contains('hidden')) refreshInfoModal();
 });
 
@@ -485,8 +494,11 @@ function describeLastCheck(lastCheck, status) {
   return `${when}: error (${lastCheck.error})`;
 }
 
+const HISTORY_TYPE_NAMES = { app: 'App', 'yt-dlp': 'yt-dlp', client: 'Cliente' };
+
 function describeHistoryEntry(entry) {
-  const name = entry.type === 'app' ? 'App' : 'yt-dlp';
+  const name = HISTORY_TYPE_NAMES[entry.type] || entry.type;
+  if (entry.type === 'client') return `Cliente: ${entry.previousVersion} → ${entry.version}`;
   if (!entry.previousVersion) {
     return entry.type === 'app' ? `App: versión ${entry.version} (primer registro)` : `yt-dlp: se descargó la versión ${entry.version}`;
   }
@@ -520,16 +532,35 @@ async function refreshInfoModal() {
     date.textContent = formatDate(entry.date);
     const text = document.createElement('span');
     text.textContent = describeHistoryEntry(entry);
+    if (entry.reason) {
+      const reason = document.createElement('span');
+      reason.className = 'info-history-reason';
+      reason.textContent = entry.reason;
+      text.appendChild(reason);
+    }
+    li.className = `history-${entry.type}`;
     li.appendChild(date);
     li.appendChild(text);
     list.appendChild(li);
   }
 }
 
-btnInfo.addEventListener('click', () => {
+function openInfoModal() {
   infoModalOverlay.classList.remove('hidden');
   refreshInfoModal();
-});
+}
+
+btnInfo.addEventListener('click', openInfoModal);
+document.getElementById('engine-status').addEventListener('click', openInfoModal);
+
+// Barra fija abajo de la cola: versión de yt-dlp y cliente actual, siempre a la vista.
+async function refreshEngineStatus() {
+  const info = await window.api.getSystemInfo();
+  document.getElementById('engine-ytdlp-version').textContent = info.ytDlp.version || '...';
+  document.getElementById('engine-client').textContent = info.youtubeClient.label;
+}
+
+refreshEngineStatus();
 btnInfoClose.addEventListener('click', () => infoModalOverlay.classList.add('hidden'));
 btnInfoCheck.addEventListener('click', async () => {
   btnInfoCheck.disabled = true;

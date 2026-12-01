@@ -1,6 +1,7 @@
 // Historial de actualizaciones (de la app y de yt-dlp), guardado en userData.
 // Formato del archivo:
-// { lastAppVersion: "0.1.0", entries: [{ type, version, previousVersion, date }] }
+// { lastAppVersion: "0.1.0", entries: [{ type, version, previousVersion, date, reason? }] }
+// type: 'app' | 'yt-dlp' | 'client'
 
 const fs = require('fs');
 const path = require('path');
@@ -28,9 +29,11 @@ function save(data) {
   fs.renameSync(tmpPath, historyPath);
 }
 
-function addEntry({ type, version, previousVersion = null }) {
+function addEntry({ type, version, previousVersion = null, reason = null }) {
   const data = load();
-  data.entries.unshift({ type, version, previousVersion, date: new Date().toISOString() });
+  const entry = { type, version, previousVersion, date: new Date().toISOString() };
+  if (reason) entry.reason = reason;
+  data.entries.unshift(entry);
   data.entries = data.entries.slice(0, MAX_ENTRIES);
   save(data);
 }
