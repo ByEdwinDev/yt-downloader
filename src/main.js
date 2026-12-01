@@ -255,13 +255,26 @@ const LOGIN_REQUIRED_PATTERN = /sign in to confirm|not a bot|http error 403|403:
 const RETRY_WITH_OTHER_CLIENT_PATTERN =
   /sign in to confirm|not a bot|http error 403|403: forbidden|http error 400|precondition check failed|requested format is not available|only images are available|no video formats found|page needs to be reloaded|nsig|signature extraction|po token|failed to extract any player response/i;
 
-function friendlyDownloadError(rawStderr) {
+// ¿Hay una sesión de Google iniciada en el navegador de la app? Sirve para
+// distinguir "falta iniciar sesión" de "YouTube bloqueó la IP por un rato".
+async function hasYoutubeSession() {
+  const ytSession = session.fromPartition(YOUTUBE_PARTITION);
+  const cookies = [
+    ...(await ytSession.cookies.get({ domain: 'youtube.com' })),
+    ...(await ytSession.cookies.get({ domain: 'google.com' })),
+  ];
+  return cookies.some((c) => ['LOGIN_INFO', 'SAPISID', '__Secure-3PAPISID'].includes(c.name));
+}
+
+function friendlyDownloadError(rawStderr, { loggedIn = false } = {}) {
   const lines = rawStderr.split('\n').map((l) => l.trim()).filter(Boolean);
   const errorLine = [...lines].reverse().find((l) => l.startsWith('ERROR:')) || lines[lines.length - 1] || '';
   const message = errorLine.replace(/^ERROR:\s*/, '');
 
   if (LOGIN_REQUIRED_PATTERN.test(message)) {
-    return 'YouTube bloqueó la descarga sin una sesión iniciada (error 403 o "no eres un bot"). Vuelve a iniciar sesión en el navegador embebido.';
+    return loggedIn
+      ? 'YouTube está bloqueando temporalmente las descargas desde tu conexión (ya se probaron todos los clientes). Suele durar unas horas.'
+      : 'YouTube pide confirmar que no eres un bot. Inicia sesión con tu cuenta de Google en el navegador de la app y vuelve a intentar.';
   }
   if (/private video/i.test(message)) return 'Este video es privado.';
   if (/video unavailable|no longer available/i.test(message)) {
@@ -583,11 +596,19 @@ async function runDownload(event, { id, url, mode }) {
 
   if (result.spawnError) return { success: false, error: result.stderr, client: clientInfo };
 
+  // blockReason: 'not-logged-in' (hay que iniciar sesión) o 'blocked' (con
+  // sesión iniciada igual bloquea: es un bloqueo temporal de la IP).
+  let blockReason = null;
+  let loggedIn = false;
+  if (LOGIN_REQUIRED_PATTERN.test(result.stderr)) {
+    loggedIn = await hasYoutubeSession();
+    blockReason = loggedIn ? 'blocked' : 'not-logged-in';
+  }
   return {
     success: false,
     code: result.code,
-    error: friendlyDownloadError(result.stderr),
-    needsLogin: LOGIN_REQUIRED_PATTERN.test(result.stderr),
+    error: friendlyDownloadError(result.stderr, { loggedIn }),
+    blockReason,
     client: clientInfo,
   };
 }

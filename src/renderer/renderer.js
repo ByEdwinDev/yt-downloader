@@ -324,12 +324,41 @@ async function downloadItem(id) {
   } else {
     current.status = 'error';
     current.error = result.error || `código ${result.code}`;
-    if (result.needsLogin) showLoginModal();
+    current.blockReason = result.blockReason || null;
+    if (result.blockReason) showBlockModal(result.blockReason);
   }
   renderQueue();
 }
 
-function showLoginModal() {
+const BLOCK_MODAL_TEXTS = {
+  'not-logged-in': {
+    title: 'YouTube pide iniciar sesión',
+    text:
+      'YouTube cortó la descarga y pide confirmar que no eres un bot. Esto pasa cuando se ' +
+      'descarga sin haber iniciado sesión. Inicia sesión con tu cuenta de Google en el ' +
+      'navegador de la izquierda y vuelve a intentar. Se detuvo "Descargar todo" mientras tanto.',
+    showLogin: true,
+  },
+  blocked: {
+    title: 'YouTube bloqueó tu conexión por un rato',
+    text:
+      'Ya tienes la sesión iniciada y la app probó con todos los clientes, pero YouTube sigue ' +
+      'pidiendo confirmar que no eres un bot. Es un bloqueo temporal de tu conexión (IP), ' +
+      'normalmente por muchas descargas seguidas. Se detuvo "Descargar todo" para no empeorarlo.\n\n' +
+      'Qué puedes hacer:\n' +
+      '• Esperar unas horas y volver a intentar.\n' +
+      '• Reiniciar el router: si tu internet cambia de IP al reiniciarlo, el bloqueo se quita al momento.\n' +
+      '• Por un tiempo, descargar menos canciones seguidas.',
+    showLogin: false,
+  },
+};
+
+function showBlockModal(reason) {
+  const content = BLOCK_MODAL_TEXTS[reason] || BLOCK_MODAL_TEXTS['not-logged-in'];
+  document.getElementById('login-modal-title').textContent = content.title;
+  document.getElementById('login-modal-text').textContent = content.text;
+  btnLoginGo.classList.toggle('hidden', !content.showLogin);
+  btnLoginDismiss.textContent = content.showLogin ? 'Cerrar' : 'Entendido';
   loginModalOverlay.classList.remove('hidden');
 }
 
@@ -415,6 +444,12 @@ async function downloadAll() {
 
       await downloadItem(id);
       const after = findItem(id);
+      // Si YouTube está bloqueando, las siguientes van a fallar igual (y en el
+      // caso de bloqueo de IP, seguir insistiendo lo empeora).
+      if (after && after.blockReason) {
+        batchPaused = true;
+        break;
+      }
       previousHitYoutube = !after || after.status !== 'paused';
     }
   } finally {
