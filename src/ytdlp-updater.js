@@ -26,8 +26,11 @@ function init({ userDataDir, bundledBinDir, exeSuffix }) {
   opts = { userBinDir: path.join(userDataDir, 'bin'), bundledBinDir, exeSuffix };
 }
 
+// En Linux usamos el ejecutable independiente (yt-dlp_linux), que trae Python
+// adentro. El asset "yt-dlp" a secas necesita Python 3 instalado en el sistema.
 function assetName() {
-  return process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
+  if (process.platform === 'win32') return 'yt-dlp.exe';
+  return process.arch === 'arm64' ? 'yt-dlp_linux_aarch64' : 'yt-dlp_linux';
 }
 
 function userBinaryPath() {

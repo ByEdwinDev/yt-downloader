@@ -60,11 +60,13 @@ function fetchJson(url) {
 async function fetchYtDlp() {
   console.log('Buscando última versión de yt-dlp...');
   const release = await fetchJson('https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest');
-  const assetName = platform === 'win' ? 'yt-dlp.exe' : 'yt-dlp';
+  // En Linux, yt-dlp_linux es el ejecutable independiente (no necesita Python
+  // instalado). Se guarda como "yt-dlp" para que la app lo encuentre igual.
+  const assetName = platform === 'win' ? 'yt-dlp.exe' : 'yt-dlp_linux';
   const asset = release.assets.find((a) => a.name === assetName);
   if (!asset) throw new Error(`No se encontró el asset "${assetName}" en el release de yt-dlp`);
 
-  const destPath = path.join(outDir, assetName);
+  const destPath = path.join(outDir, platform === 'win' ? 'yt-dlp.exe' : 'yt-dlp');
   console.log(`Descargando ${assetName} (${release.tag_name})...`);
   await download(asset.browser_download_url, destPath);
   if (platform === 'linux') fs.chmodSync(destPath, 0o755);
