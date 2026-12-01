@@ -11,6 +11,7 @@
   },
   "scripts": {
     "start": "electron .",
+    "test": "node --test \"test/*.test.js\"",
     "fetch-bin:linux": "node scripts/fetch-binaries.js linux",
     "fetch-bin:win": "node scripts/fetch-binaries.js win",
     "predist:linux": "pnpm run fetch-bin:linux",
@@ -63,8 +64,5 @@
         }
       ]
     }
-  },
-  "dependencies": {
-    "electron-updater": "^6.8.9"
   }
 }
