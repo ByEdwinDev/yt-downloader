@@ -250,6 +250,12 @@ async function checkUpdates() {
     console.log(`\nBinarios para "${platform}" listos en resources/bin/${platform}/`);
   } catch (err) {
     console.error('Error descargando binarios:', err.message);
+    // En GitHub Actions, además lo dejamos como anotación: se ve en el resumen
+    // del workflow sin tener que abrir (ni tener permisos para) los registros.
+    if (process.env.GITHUB_ACTIONS) {
+      const detail = `${err.message}\n${(err.stderr || '').toString().slice(-1500)}`.trim();
+      console.log(`::error title=fetch-binaries (${platform})::${detail.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`);
+    }
     process.exit(1);
   }
 })();
