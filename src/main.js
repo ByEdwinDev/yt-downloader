@@ -235,7 +235,31 @@ function friendlyDownloadError(rawStderr) {
   return message;
 }
 
-ipcMain.handle('get-video-info', async (event, { url }) => {
+// Cualquier error inesperado se devuelve como un error normal: si la promesa
+// se rechazara, la canción quedaría trabada en "Descargando..." en la interfaz.
+function safeHandle(channel, handler) {
+  ipcMain.handle(channel, async (event, payload) => {
+    try {
+      return await handler(event, payload);
+    } catch (err) {
+      console.error(`[${channel}]`, err);
+      return { success: false, error: friendlyInternalError(err) };
+    }
+  });
+}
+
+function friendlyInternalError(err) {
+  if (err.code === 'EACCES' || err.code === 'EPERM' || err.code === 'EROFS') {
+    return 'No hay permiso para guardar en la carpeta de descargas. Elegí otra con el botón "Carpeta".';
+  }
+  if (err.code === 'ENOSPC') return 'No queda espacio libre en el disco de la carpeta de descargas.';
+  if (err.code === 'ENOENT') {
+    return 'No se encontró la carpeta de descargas (¿se desconectó una memoria USB?). Elegí otra con el botón "Carpeta".';
+  }
+  return `Error interno: ${err.message}`;
+}
+
+safeHandle('get-video-info', async (event, { url }) => {
   const ytSession = session.fromPartition(YOUTUBE_PARTITION);
   const cookiesPath = await exportYoutubeCookies(ytSession);
   const ytDlpPath = ytdlp.getPath();
@@ -274,7 +298,7 @@ ipcMain.handle('get-video-info', async (event, { url }) => {
 
 const MIX_ITEM_CAP = 50;
 
-ipcMain.handle('get-playlist-info', async (event, { url }) => {
+safeHandle('get-playlist-info', async (event, { url }) => {
   const ytSession = session.fromPartition(YOUTUBE_PARTITION);
   const cookiesPath = await exportYoutubeCookies(ytSession);
   const ytDlpPath = ytdlp.getPath();
@@ -391,7 +415,7 @@ function runDownloadAttempt(event, id, args) {
   });
 }
 
-ipcMain.handle('start-download', async (event, { id, url, mode }) => {
+safeHandle('start-download', async (event, { id, url, mode }) => {
   pausedDownloads.delete(id);
   const config = loadConfig();
   const ytSession = session.fromPartition(YOUTUBE_PARTITION);

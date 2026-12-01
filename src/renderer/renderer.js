@@ -229,15 +229,21 @@ function addToQueue(url, presetTitle, presetThumbnail) {
 
   if (presetTitle && presetThumbnail) return; // ya tenemos todo lo necesario (ej: agregado desde una lista)
 
-  window.api.getVideoInfo(url).then((info) => {
-    const current = findItem(item.id);
-    if (!current) return;
-    if (info.success) {
-      current.title = info.title || current.title;
-      current.thumbnail = info.thumbnail || null;
-    }
-    renderQueue();
-  });
+  window.api
+    .getVideoInfo(url)
+    .catch((err) => ({ success: false, error: err.message }))
+    .then((info) => {
+      const current = findItem(item.id);
+      if (!current) return;
+      if (info.success) {
+        current.title = info.title || current.title;
+        current.thumbnail = info.thumbnail || null;
+      } else if (current.title === 'Cargando información...') {
+        // Sin título no se puede mostrar otra cosa, pero la descarga puede funcionar igual.
+        current.title = `${url} (no se pudo leer el título)`;
+      }
+      renderQueue();
+    });
 }
 
 function describePlaylistId(listId) {
@@ -253,7 +259,9 @@ async function addPlaylistToQueue(playlistUrl) {
   btnAddPlaylist.disabled = true;
   btnAddPlaylist.textContent = 'Cargando lista...';
 
-  const result = await window.api.getPlaylistInfo(playlistUrl);
+  const result = await window.api
+    .getPlaylistInfo(playlistUrl)
+    .catch((err) => ({ success: false, error: err.message }));
 
   if (result.success) {
     const proceed =
@@ -294,7 +302,12 @@ async function downloadItem(id) {
   item.error = null;
   renderQueue();
 
-  const result = await window.api.startDownload({ id: item.id, url: item.url, mode: item.mode });
+  let result;
+  try {
+    result = await window.api.startDownload({ id: item.id, url: item.url, mode: item.mode });
+  } catch (err) {
+    result = { success: false, error: `Error interno: ${err.message}` };
+  }
 
   const current = findItem(id);
   if (!current) return;
