@@ -8,6 +8,7 @@ const ytdlp = require('./ytdlp-updater');
 const updateHistory = require('./update-history');
 const youtubeClient = require('./youtube-client');
 const potProvider = require('./pot-provider');
+const { spawnTree, killTree } = require('./process-tree');
 
 const YOUTUBE_PARTITION = 'persist:youtube-session';
 const configPath = path.join(app.getPath('userData'), 'config.json');
@@ -39,6 +40,7 @@ function saveConfig(config) {
 }
 
 let mainWindow;
+let skipCloseConfirm = false;
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -54,6 +56,22 @@ function createWindow() {
   });
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+  // Si hay descargas en curso, confirmar antes de cerrar (si no, se cortarían).
+  mainWindow.on('close', (event) => {
+    if (skipCloseConfirm || runningDownloads.size === 0) return;
+    const count = runningDownloads.size;
+    const response = dialog.showMessageBoxSync(mainWindow, {
+      type: 'question',
+      title: 'Descargas en curso',
+      message: `Hay ${count} descarga${count === 1 ? '' : 's'} en curso.`,
+      detail: 'Si cerrás la app ahora se van a cortar. Lo que ya se bajó queda guardado y se puede continuar después.',
+      buttons: ['Cerrar igual', 'Cancelar'],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    if (response === 1) event.preventDefault();
+  });
 
   // Buscar actualización de yt-dlp una vez que la interfaz está lista para mostrar el progreso.
   mainWindow.webContents.once('did-finish-load', () => ytdlp.checkForUpdates());
@@ -82,7 +100,10 @@ autoUpdater.on('update-downloaded', () => {
       buttons: ['Reiniciar ahora', 'Más tarde'],
     })
     .then(({ response }) => {
-      if (response === 0) autoUpdater.quitAndInstall();
+      if (response === 0) {
+        skipCloseConfirm = true;
+        autoUpdater.quitAndInstall();
+      }
     });
 });
 
@@ -137,7 +158,12 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('will-quit', () => potProvider.stop());
+// Al salir cortamos todo lo que lanzamos: si no, yt-dlp y ffmpeg seguirían
+// corriendo solos en segundo plano.
+app.on('will-quit', () => {
+  for (const id of [...runningDownloads.keys()]) stopDownload(id);
+  potProvider.stop();
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
@@ -294,12 +320,24 @@ ipcMain.handle('get-playlist-info', async (event, { url }) => {
 });
 
 const runningDownloads = new Map();
+// Descargas que el usuario pausó: si estaban entre un reintento y el
+// siguiente, no hay proceso que cortar, así que el bucle lo revisa acá.
+const pausedDownloads = new Set();
+
+function stopDownload(id) {
+  pausedDownloads.add(id);
+  const proc = runningDownloads.get(id);
+  if (!proc) return false;
+  proc._markPaused();
+  killTree(proc);
+  return true;
+}
 
 // Corre yt-dlp una vez con un cliente dado. Se registra en runningDownloads
 // para que "Pausar" pueda cortarlo.
 function runDownloadAttempt(event, id, args) {
   return new Promise((resolve) => {
-    const proc = spawn(ytdlp.getPath(), args);
+    const proc = spawnTree(ytdlp.getPath(), args);
     let lastLine = '';
     let stderrBuffer = '';
     let paused = false;
@@ -335,6 +373,7 @@ function runDownloadAttempt(event, id, args) {
 }
 
 ipcMain.handle('start-download', async (event, { id, url, mode }) => {
+  pausedDownloads.delete(id);
   const config = loadConfig();
   const ytSession = session.fromPartition(YOUTUBE_PARTITION);
   const cookiesPath = await exportYoutubeCookies(ytSession);
@@ -353,6 +392,10 @@ ipcMain.handle('start-download', async (event, { id, url, mode }) => {
 
   for (let i = 0; i < clients.length; i++) {
     client = clients[i];
+    if (pausedDownloads.has(id)) {
+      result = { paused: true };
+      break;
+    }
     if (i > 0) {
       event.sender.send('download-progress', {
         id,
@@ -391,9 +434,5 @@ ipcMain.handle('start-download', async (event, { id, url, mode }) => {
 });
 
 ipcMain.handle('pause-download', (event, { id }) => {
-  const proc = runningDownloads.get(id);
-  if (!proc) return { success: false };
-  proc._markPaused();
-  proc.kill();
-  return { success: true };
+  return { success: stopDownload(id) };
 });
