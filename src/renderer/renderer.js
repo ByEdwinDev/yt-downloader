@@ -133,7 +133,11 @@ function statusLabel(item) {
   if (item.status === 'pending') return 'Pendiente';
   if (item.status === 'downloading') return item.line || 'Descargando...';
   if (item.status === 'paused') return 'Pausado';
-  if (item.status === 'done') return item.client ? `Completado · cliente: ${item.client.label}` : 'Completado';
+  if (item.status === 'done') {
+    const renamed = (item.files || []).find((f) => f.action === 'renamed');
+    if (renamed) return `Completado · ya había otro archivo con ese nombre, se guardó como "${renamed.name}"`;
+    return item.client ? `Completado · cliente: ${item.client.label}` : 'Completado';
+  }
   if (item.status === 'error') return `Error: ${item.error || ''}`;
   return '';
 }
@@ -296,6 +300,7 @@ async function downloadItem(id) {
   if (!current) return;
 
   if (result.client) current.client = result.client;
+  current.files = result.files || null;
 
   if (result.success) {
     current.status = 'done';

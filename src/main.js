@@ -9,6 +9,7 @@ const updateHistory = require('./update-history');
 const youtubeClient = require('./youtube-client');
 const potProvider = require('./pot-provider');
 const { spawnTree, killTree } = require('./process-tree');
+const outputFiles = require('./output-files');
 
 const YOUTUBE_PARTITION = 'persist:youtube-session';
 const configPath = path.join(app.getPath('userData'), 'config.json');
@@ -395,7 +396,11 @@ ipcMain.handle('start-download', async (event, { id, url, mode }) => {
   const config = loadConfig();
   const ytSession = session.fromPartition(YOUTUBE_PARTITION);
   const cookiesPath = await exportYoutubeCookies(ytSession);
-  const outputTemplate = path.join(config.downloadDir, '%(title)s.%(ext)s');
+  // Se descarga a una carpeta temporal propia y al final se mueve a la carpeta
+  // elegida (ver output-files.js: evita confundir canciones con el mismo título).
+  const tempDir = outputFiles.tempDirFor(config.downloadDir, url);
+  fs.mkdirSync(tempDir, { recursive: true });
+  const outputTemplate = path.join(tempDir, '%(title)s.%(ext)s');
 
   const baseArgs = [
     ...(mode === 'audio' ? AUDIO_FORMAT_ARGS : VIDEO_FORMAT_ARGS),
@@ -445,7 +450,21 @@ ipcMain.handle('start-download', async (event, { id, url, mode }) => {
     if (client.id !== startingClient.id) {
       youtubeClient.setCurrent(client.id, `"${startingClient.label}" fue bloqueado por YouTube y "${client.label}" funcionó`);
     }
-    return { success: true, code: 0, client: clientInfo };
+    let files;
+    try {
+      files = await outputFiles.finalizeDownload({
+        tempDir,
+        downloadDir: config.downloadDir,
+        url,
+        ffprobePath: path.join(bundledBinDir(), 'ffprobe' + EXE_SUFFIX),
+      });
+    } catch (err) {
+      return { success: false, error: `Se descargó pero no se pudo mover a la carpeta final: ${err.message}`, client: clientInfo };
+    }
+    if (files.length === 0) {
+      return { success: false, error: 'yt-dlp terminó pero no generó ningún archivo.', client: clientInfo };
+    }
+    return { success: true, code: 0, client: clientInfo, files };
   }
 
   if (result.spawnError) return { success: false, error: result.stderr, client: clientInfo };
