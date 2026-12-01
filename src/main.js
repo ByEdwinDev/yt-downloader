@@ -40,6 +40,23 @@ function saveConfig(config) {
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
 }
 
+// Solo abrimos en el navegador del sistema enlaces web normales. Un anuncio
+// podría intentar abrir file:// u otros protocolos del sistema (en Windows
+// algunos permiten ejecutar programas), y esos se bloquean.
+function openExternalSafely(url) {
+  let protocol;
+  try {
+    protocol = new URL(url).protocol;
+  } catch {
+    return;
+  }
+  if (protocol === 'http:' || protocol === 'https:') {
+    shell.openExternal(url);
+  } else {
+    console.warn('[seguridad] se bloqueó la apertura de un enlace no web:', url);
+  }
+}
+
 let mainWindow;
 let skipCloseConfirm = false;
 
@@ -86,9 +103,13 @@ function createWindow() {
   // al navegador del sistema y el webview se queda siempre en YouTube.
   mainWindow.webContents.on('did-attach-webview', (event, webContentsForWebview) => {
     webContentsForWebview.setWindowOpenHandler(({ url }) => {
-      shell.openExternal(url);
+      openExternalSafely(url);
       return { action: 'deny' };
     });
+  });
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    openExternalSafely(url);
+    return { action: 'deny' };
   });
 }
 
