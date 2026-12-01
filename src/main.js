@@ -319,6 +319,24 @@ ipcMain.handle('get-playlist-info', async (event, { url }) => {
   });
 });
 
+// MP3 en la mejor calidad VBR (~220-260 kbps). La carátula se recorta a un
+// JPG cuadrado de 600 px porque muchas radios de carro no muestran PNG/WebP
+// ni imágenes grandes o apaisadas.
+const AUDIO_FORMAT_ARGS = [
+  '-x',
+  '--audio-format',
+  'mp3',
+  '--audio-quality',
+  '0',
+  '--ppa',
+  "ThumbnailsConvertor:-vf crop='min(iw\\,ih)':'min(iw\\,ih)',scale=600:600",
+];
+const VIDEO_FORMAT_ARGS = ['-f', 'bestvideo+bestaudio/best', '--merge-output-format', 'mp4'];
+// Título, artista, año y carátula dentro del archivo (lo que muestran la radio
+// o el celular). También guarda el link del video, que usamos para reconocer
+// si un archivo ya descargado es la misma canción.
+const METADATA_ARGS = ['--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg'];
+
 const runningDownloads = new Map();
 // Descargas que el usuario pausó: si estaban entre un reintento y el
 // siguiente, no hay proceso que cortar, así que el bucle lo revisa acá.
@@ -379,10 +397,18 @@ ipcMain.handle('start-download', async (event, { id, url, mode }) => {
   const cookiesPath = await exportYoutubeCookies(ytSession);
   const outputTemplate = path.join(config.downloadDir, '%(title)s.%(ext)s');
 
-  const baseArgs =
-    mode === 'audio'
-      ? ['-x', '--audio-format', 'mp3', '--no-playlist', '--cookies', cookiesPath, ...ffmpegLocationArgs(), ...jsRuntimeArgs(), '--newline', '-o', outputTemplate]
-      : ['-f', 'bestvideo+bestaudio/best', '--merge-output-format', 'mp4', '--no-playlist', '--cookies', cookiesPath, ...ffmpegLocationArgs(), ...jsRuntimeArgs(), '--newline', '-o', outputTemplate];
+  const baseArgs = [
+    ...(mode === 'audio' ? AUDIO_FORMAT_ARGS : VIDEO_FORMAT_ARGS),
+    ...METADATA_ARGS,
+    '--no-playlist',
+    '--cookies',
+    cookiesPath,
+    ...ffmpegLocationArgs(),
+    ...jsRuntimeArgs(),
+    '--newline',
+    '-o',
+    outputTemplate,
+  ];
 
   const potArgs = await potProvider.ytdlpArgs();
   const startingClient = youtubeClient.getCurrent();
