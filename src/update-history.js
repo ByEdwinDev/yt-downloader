@@ -1,7 +1,7 @@
 // Historial de actualizaciones (de la app y de yt-dlp), guardado en userData.
 // Formato del archivo:
-// { lastAppVersion: "0.1.0", entries: [{ type, version, previousVersion, date, reason? }] }
-// type: 'app' | 'yt-dlp' | 'client'
+// { lastAppVersion: "0.1.0", lastVersions: { "po-token": "2.0.2" }, entries: [{ type, version, previousVersion, date, reason? }] }
+// type: 'app' | 'yt-dlp' | 'client' | 'po-token'
 
 const fs = require('fs');
 const path = require('path');
@@ -17,9 +17,13 @@ function init(userDataDir) {
 function load() {
   try {
     const data = JSON.parse(fs.readFileSync(historyPath, 'utf-8'));
-    return { lastAppVersion: data.lastAppVersion || null, entries: Array.isArray(data.entries) ? data.entries : [] };
+    return {
+      lastAppVersion: data.lastAppVersion || null,
+      lastVersions: data.lastVersions && typeof data.lastVersions === 'object' ? data.lastVersions : {},
+      entries: Array.isArray(data.entries) ? data.entries : [],
+    };
   } catch {
-    return { lastAppVersion: null, entries: [] };
+    return { lastAppVersion: null, lastVersions: {}, entries: [] };
   }
 }
 
@@ -54,8 +58,21 @@ function recordAppVersion(currentVersion) {
   save(data);
 }
 
+// Igual que recordAppVersion pero para componentes que vienen con la app
+// (por ejemplo el proveedor de PO Token): registra cuando cambia su versión.
+function recordComponentVersion(type, currentVersion) {
+  if (!currentVersion) return;
+  const data = load();
+  const previous = data.lastVersions[type] || null;
+  if (previous === currentVersion) return;
+  data.entries.unshift({ type, version: currentVersion, previousVersion: previous, date: new Date().toISOString() });
+  data.entries = data.entries.slice(0, MAX_ENTRIES);
+  data.lastVersions[type] = currentVersion;
+  save(data);
+}
+
 function getEntries() {
   return load().entries;
 }
 
-module.exports = { init, addEntry, recordAppVersion, getEntries };
+module.exports = { init, addEntry, recordAppVersion, recordComponentVersion, getEntries };

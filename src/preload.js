@@ -16,6 +16,9 @@ contextBridge.exposeInMainWorld('api', {
   onYtDlpUpdateStatus: (callback) => {
     ipcRenderer.on('ytdlp-update-status', (_event, data) => callback(data));
   },
+  onPotProviderStatus: (callback) => {
+    ipcRenderer.on('pot-provider-status', (_event, data) => callback(data));
+  },
   onYoutubeClientChanged: (callback) => {
     ipcRenderer.on('youtube-client-changed', (_event, data) => callback(data));
   },

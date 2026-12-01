@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Descarga yt-dlp y ffmpeg/ffprobe (build estático) para una plataforma
+// Descarga yt-dlp, ffmpeg/ffprobe (build estático), Deno y el proveedor de PO Token para una plataforma
 // y los deja listos en resources/bin/<platform>/, para bundlear con electron-builder.
 
 const https = require('https');
@@ -39,10 +39,21 @@ function download(url, destPath, redirectsLeft = 5) {
   });
 }
 
-function fetchJson(url) {
+function fetchJson(url, redirectsLeft = 5) {
   return new Promise((resolve, reject) => {
     https
       .get(url, { headers: { 'User-Agent': 'yt-audio-desktop-build-script', Accept: 'application/vnd.github+json' } }, (res) => {
+        // GitHub responde 301 cuando un repo cambia de nombre o de dueño.
+        if ([301, 302, 307, 308].includes(res.statusCode) && res.headers.location && redirectsLeft > 0) {
+          res.resume();
+          resolve(fetchJson(res.headers.location, redirectsLeft - 1));
+          return;
+        }
+        if (res.statusCode !== 200) {
+          res.resume();
+          reject(new Error(`HTTP ${res.statusCode} consultando ${url}`));
+          return;
+        }
         let data = '';
         res.on('data', (chunk) => (data += chunk));
         res.on('end', () => {
@@ -136,11 +147,58 @@ async function fetchDeno() {
   console.log(`  -> ${outDir}`);
 }
 
+// Proveedor de PO Token (bgutil-ytdlp-pot-provider): un plugin de yt-dlp más un
+// servidor local que genera los tokens. El servidor corre con el Deno que ya
+// bundleamos; acá solo dejamos su código con las dependencias de producción.
+// Plugin y servidor tienen que ser de la misma versión.
+async function fetchPotProvider() {
+  console.log('Buscando última versión del proveedor de PO Token (bgutil)...');
+  const repo = 'Brainicism/bgutil-ytdlp-pot-provider';
+  const release = await fetchJson(`https://api.github.com/repos/${repo}/releases/latest`);
+  const tag = release.tag_name;
+  const pluginAsset = release.assets.find((a) => a.name === 'bgutil-ytdlp-pot-provider.zip');
+  if (!pluginAsset) throw new Error('No se encontró el plugin en el release de bgutil-ytdlp-pot-provider');
+
+  const potDir = path.join(outDir, 'pot-provider');
+  fs.rmSync(potDir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(potDir, 'plugins'), { recursive: true });
+
+  console.log(`Descargando plugin ${pluginAsset.name} (${tag})...`);
+  await download(pluginAsset.browser_download_url, path.join(potDir, 'plugins', pluginAsset.name));
+
+  console.log(`Descargando código del servidor (${tag})...`);
+  const archivePath = path.join(potDir, 'source.tar.gz');
+  await download(`https://github.com/${repo}/archive/refs/tags/${tag}.tar.gz`, archivePath);
+  const topFolder = `bgutil-ytdlp-pot-provider-${tag.replace(/^v/, '')}`;
+  execSync(`tar -xzf "${archivePath}" -C "${potDir}" --strip-components=1 "${topFolder}/server"`, { stdio: 'inherit' });
+  fs.unlinkSync(archivePath);
+
+  const serverDir = path.join(potDir, 'server');
+  for (const extra of ['Dockerfile', 'eslint.config.mjs', '.prettierrc.json', '.gitattributes', 'scripts', 'types', 'tsconfig.json']) {
+    fs.rmSync(path.join(serverDir, extra), { recursive: true, force: true });
+  }
+
+  // Solo dependencias de producción y sin scripts de instalación: así no se
+  // compila "canvas" (módulo nativo opcional de jsdom que no hace falta).
+  console.log('Instalando dependencias del servidor (npm ci --omit=dev)...');
+  // COREPACK_ENABLE_STRICT=0: el package.json raíz declara pnpm, y si npm viene
+  // de corepack se negaría a correr dentro de esta carpeta.
+  execSync('npm ci --omit=dev --ignore-scripts --no-audit --no-fund', {
+    cwd: serverDir,
+    stdio: 'inherit',
+    env: { ...process.env, COREPACK_ENABLE_STRICT: '0' },
+  });
+
+  fs.writeFileSync(path.join(potDir, 'VERSION'), tag.replace(/^v/, ''));
+  console.log(`  -> ${potDir}`);
+}
+
 (async () => {
   try {
     await fetchYtDlp();
     await fetchFfmpeg();
     await fetchDeno();
+    await fetchPotProvider();
     console.log(`\nBinarios para "${platform}" listos en resources/bin/${platform}/`);
   } catch (err) {
     console.error('Error descargando binarios:', err.message);

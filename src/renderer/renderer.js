@@ -529,6 +529,11 @@ window.api.onYtDlpUpdateStatus((status) => {
   if (!infoModalOverlay.classList.contains('hidden')) refreshInfoModal();
 });
 
+window.api.onPotProviderStatus(() => {
+  refreshEngineStatus();
+  if (!infoModalOverlay.classList.contains('hidden')) refreshInfoModal();
+});
+
 window.api.onYoutubeClientChanged(() => {
   refreshEngineStatus();
   if (!infoModalOverlay.classList.contains('hidden')) refreshInfoModal();
@@ -563,11 +568,22 @@ function describeLastCheck(lastCheck, status) {
   return `${when}: error (${lastCheck.error})`;
 }
 
-const HISTORY_TYPE_NAMES = { app: 'App', 'yt-dlp': 'yt-dlp', client: 'Cliente' };
+const HISTORY_TYPE_NAMES = { app: 'App', 'yt-dlp': 'yt-dlp', client: 'Cliente', 'po-token': 'PO Token' };
+
+const POT_STATE_LABELS = { idle: '...', starting: 'Iniciando...', running: 'Activo', unavailable: 'No incluido', error: 'Con error' };
+
+function describePot(pot, detailed) {
+  const label = POT_STATE_LABELS[pot.state] || pot.state;
+  if (!detailed) return label;
+  const version = pot.version ? ` (bgutil ${pot.version})` : '';
+  const error = pot.error && pot.state !== 'running' ? ` — ${pot.error}` : '';
+  return `${label}${version}${error}`;
+}
 
 function describeHistoryEntry(entry) {
   const name = HISTORY_TYPE_NAMES[entry.type] || entry.type;
   if (entry.type === 'client') return `Cliente: ${entry.previousVersion} → ${entry.version}`;
+  if (!entry.previousVersion && entry.type === 'po-token') return `PO Token: versión ${entry.version} (primer registro)`;
   if (!entry.previousVersion) {
     return entry.type === 'app' ? `App: versión ${entry.version} (primer registro)` : `yt-dlp: se descargó la versión ${entry.version}`;
   }
@@ -580,6 +596,7 @@ async function refreshInfoModal() {
   document.getElementById('info-ytdlp-version').textContent = info.ytDlp.version || 'No encontrado';
   document.getElementById('info-ytdlp-source').textContent = YTDLP_SOURCE_LABELS[info.ytDlp.source] || '-';
   document.getElementById('info-client').textContent = info.youtubeClient.label;
+  document.getElementById('info-pot').textContent = describePot(info.poToken, true);
   document.getElementById('info-last-check').textContent = describeLastCheck(info.ytDlp.lastCheck, info.ytDlp.status);
 
   const busy = ['checking', 'downloading', 'verifying'].includes(info.ytDlp.status && info.ytDlp.status.state);
@@ -626,7 +643,10 @@ document.getElementById('engine-status').addEventListener('click', openInfoModal
 async function refreshEngineStatus() {
   const info = await window.api.getSystemInfo();
   document.getElementById('engine-ytdlp-version').textContent = info.ytDlp.version || '...';
-  document.getElementById('engine-client').textContent = info.youtubeClient.label;
+  document.getElementById('engine-client').textContent = info.youtubeClient.short || info.youtubeClient.label;
+  const potEl = document.getElementById('engine-pot');
+  potEl.textContent = describePot(info.poToken, false);
+  potEl.dataset.state = info.poToken.state;
 }
 
 refreshEngineStatus();

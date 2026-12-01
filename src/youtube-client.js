@@ -10,7 +10,7 @@ const history = require('./update-history');
 
 // 'default' = no forzar nada y dejar que yt-dlp elija.
 const CLIENTS = [
-  { id: 'default', label: 'Predeterminado de yt-dlp' },
+  { id: 'default', label: 'Predeterminado de yt-dlp', short: 'Predeterminado' },
   { id: 'tv', label: 'TV' },
   { id: 'web_safari', label: 'Web (Safari)' },
   { id: 'mweb', label: 'Web móvil' },

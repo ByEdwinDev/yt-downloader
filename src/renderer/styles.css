@@ -548,8 +548,9 @@ html, body {
 
 #engine-status {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 10px;
+  gap: 4px 12px;
   padding: 7px 10px;
   border: none;
   border-top: 1px solid #333;
@@ -563,6 +564,10 @@ html, body {
 #engine-status:hover {
   background: #1c1c1c;
   color: #aaa;
+}
+
+#engine-status span {
+  white-space: nowrap;
 }
 
 #engine-status strong {
@@ -579,4 +584,12 @@ html, body {
 
 #info-history li.history-client .info-history-date + span {
   color: #f5c451;
+}
+
+#engine-pot[data-state='running'] {
+  color: #66bb6a;
+}
+
+#engine-pot[data-state='error'] {
+  color: #e6a23c;
 }

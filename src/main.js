@@ -7,6 +7,7 @@ const { exportYoutubeCookies } = require('./cookies');
 const ytdlp = require('./ytdlp-updater');
 const updateHistory = require('./update-history');
 const youtubeClient = require('./youtube-client');
+const potProvider = require('./pot-provider');
 
 const YOUTUBE_PARTITION = 'persist:youtube-session';
 const configPath = path.join(app.getPath('userData'), 'config.json');
@@ -23,6 +24,7 @@ function bundledBinDir() {
 updateHistory.init(app.getPath('userData'));
 ytdlp.init({ userDataDir: app.getPath('userData'), bundledBinDir: bundledBinDir(), exeSuffix: EXE_SUFFIX });
 youtubeClient.init(app.getPath('userData'));
+potProvider.init({ bundledBinDir: bundledBinDir(), exeSuffix: EXE_SUFFIX, userDataDir: app.getPath('userData') });
 
 function loadConfig() {
   try {
@@ -102,11 +104,13 @@ ytdlp.onStatus((status) => {
 });
 
 youtubeClient.onChange((client) => sendToRenderer('youtube-client-changed', client));
+potProvider.onStatus((status) => sendToRenderer('pot-provider-status', status));
 
 ipcMain.handle('get-system-info', () => ({
   appVersion: app.getVersion(),
   ytDlp: ytdlp.getInfo(),
   youtubeClient: youtubeClient.getCurrent(),
+  poToken: potProvider.getInfo(),
   history: updateHistory.getEntries(),
 }));
 
@@ -119,10 +123,12 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   try {
     updateHistory.recordAppVersion(app.getVersion());
+    updateHistory.recordComponentVersion('po-token', potProvider.getVersion());
   } catch (err) {
     console.error('[history]', err.message);
   }
   createWindow();
+  potProvider.start();
 
   if (app.isPackaged) autoUpdater.checkForUpdatesAndNotify();
 
@@ -130,6 +136,8 @@ app.whenReady().then(() => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
+
+app.on('will-quit', () => potProvider.stop());
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
@@ -205,7 +213,7 @@ ipcMain.handle('get-video-info', async (event, { url }) => {
   const cookiesPath = await exportYoutubeCookies(ytSession);
   const ytDlpPath = ytdlp.getPath();
 
-  const args = ['-j', '--no-playlist', '--cookies', cookiesPath, ...jsRuntimeArgs(), ...youtubeClient.extractorArgs(youtubeClient.getCurrent()), url];
+  const args = ['-j', '--no-playlist', '--cookies', cookiesPath, ...jsRuntimeArgs(), ...(await potProvider.ytdlpArgs({ waitIfStarting: false })), ...youtubeClient.extractorArgs(youtubeClient.getCurrent()), url];
 
   return new Promise((resolve) => {
     const proc = spawn(ytDlpPath, args);
@@ -245,7 +253,7 @@ ipcMain.handle('get-playlist-info', async (event, { url }) => {
   const ytDlpPath = ytdlp.getPath();
 
   const isMix = /[?&]list=RD/i.test(url);
-  const args = ['--flat-playlist', '-j', '--cookies', cookiesPath, ...jsRuntimeArgs(), ...youtubeClient.extractorArgs(youtubeClient.getCurrent())];
+  const args = ['--flat-playlist', '-j', '--cookies', cookiesPath, ...jsRuntimeArgs(), ...(await potProvider.ytdlpArgs({ waitIfStarting: false })), ...youtubeClient.extractorArgs(youtubeClient.getCurrent())];
   if (isMix) args.push('--playlist-items', `1-${MIX_ITEM_CAP}`);
   args.push(url);
 
@@ -337,6 +345,7 @@ ipcMain.handle('start-download', async (event, { id, url, mode }) => {
       ? ['-x', '--audio-format', 'mp3', '--no-playlist', '--cookies', cookiesPath, ...ffmpegLocationArgs(), ...jsRuntimeArgs(), '--newline', '-o', outputTemplate]
       : ['-f', 'bestvideo+bestaudio/best', '--merge-output-format', 'mp4', '--no-playlist', '--cookies', cookiesPath, ...ffmpegLocationArgs(), ...jsRuntimeArgs(), '--newline', '-o', outputTemplate];
 
+  const potArgs = await potProvider.ytdlpArgs();
   const startingClient = youtubeClient.getCurrent();
   const clients = youtubeClient.attemptOrder();
   let result = null;
@@ -353,7 +362,7 @@ ipcMain.handle('start-download', async (event, { id, url, mode }) => {
       });
     }
 
-    result = await runDownloadAttempt(event, id, [...baseArgs, ...youtubeClient.extractorArgs(client), url]);
+    result = await runDownloadAttempt(event, id, [...baseArgs, ...potArgs, ...youtubeClient.extractorArgs(client), url]);
 
     if (result.paused || result.code === 0 || result.spawnError) break;
     if (!RETRY_WITH_OTHER_CLIENT_PATTERN.test(result.stderr)) break;
